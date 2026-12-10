@@ -1,5 +1,6 @@
 // HTML rendering. Everything is escaped; posts render as plain text with clickable links
 // that go through host.openExternal (SPEC 3). No remote images or previews anywhere.
+import { WAVE_NEWS_PUBKEY } from "../config";
 import type { Post, State } from "../state";
 import { authorName, isFollowing, selfPubkey } from "../state";
 import { relayLabel } from "../lib/relayLabel";
@@ -110,7 +111,7 @@ export function renderPost(state: State, post: Post, selected: boolean): string 
   const pinnedBy = pin ? `<span>pinned by ${escapeHtml(pin.ref)}</span>` : "";
   return `
     <article class="post${selected ? " sel" : ""}" data-action="select" data-id="${post.id}">
-      <div class="a">${escapeHtml(name)} <i>@${escapeHtml(npub.slice(5, 11))} · ${relativeTime(post.created_at)}</i>${badgeTags(state, post)}${unread ? ' <span class="mut">•</span>' : ""}</div>
+      <div class="a">${escapeHtml(name)}${WAVE_NEWS_PUBKEY && post.pubkey === WAVE_NEWS_PUBKEY ? ' <span class="tag news">wave news</span>' : ""} <i>@${escapeHtml(npub.slice(5, 11))} · ${relativeTime(post.created_at)}</i>${badgeTags(state, post)}${unread ? ' <span class="mut">•</span>' : ""}</div>
       <div class="x">${contentHtml(post.content)}</div>
       <div class="f">
         <span>reply <b>r</b></span>
@@ -125,7 +126,7 @@ export function renderPost(state: State, post: Post, selected: boolean): string 
 export function renderRssList(state: State): string {
   const feeds = [...state.feeds.values()];
   if (feeds.length === 0) {
-    return `<div class="empty">no feeds yet. add an rss, atom or json feed in settings, or import an opml file.<br /><button class="btn small" data-action="modal" data-modal="feeds">add a feed</button></div>`;
+    return `<div class="empty">no feeds yet. add an rss, atom or json feed in settings, or import an opml file.<br /><button class="btn small" data-action="modal" data-modal="feed-add">add a feed</button></div>`;
   }
   const blocks = feeds.map((feed) => {
     const items = feed.items
@@ -183,7 +184,7 @@ export function renderRight(state: State): string {
     <div class="box">
       <h4>relays · ${upCount} of ${state.settings.relays.length} up</h4>
       ${relays || '<div class="row"><span class="mut">no relays</span></div>'}
-      <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="modal" data-modal="relays">+ add relay <b>a</b></button></div>
+      <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="modal" data-modal="relay-add">+ add relay <b>a</b></button></div>
     </div>
     <div class="box">
       <h4>feeds · rss</h4>

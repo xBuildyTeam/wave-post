@@ -17,6 +17,9 @@ You can read Home, Everyone and RSS feeds without a key. Signing in is only need
 ## Posting and replying
 Press n (or click the box at the top) to write a post, then press Enter or click post. Before sending, Wave | Post spends a couple of seconds stamping the post with proof of work, which makes spam expensive. Select a post with j and k and press r to reply. Posts are public and copies can't be recalled; a delete is only a request that relays may ignore.
 
+## More than one account
+You can keep several accounts on one computer, for example your own and a news or project account. Open Settings, find accounts on this computer and choose add account to create or import one. Switch shows that account's feed and posts as it; the composer shows which account you're posting as. The passphrase lock works with one account only.
+
 ## Your profile
 Open profile (g p) and choose edit profile to set your name and bio. Saving publishes your profile to the relays, so it takes effect everywhere on Nostr.
 
@@ -30,7 +33,7 @@ Press m on a post to mute its author. Reporting a post as spam also mutes it. Wa
 By default Wave | Post connects through Tor (arti on Omarchy), so relays and feeds see the route, not your IP address. On first start the route can take about a minute to come up; the relay dots turn green on their own. If you choose "connect directly", every relay can see your IP address. Wave | Post never shows IP addresses or raw relay addresses on screen.
 
 ## Relays
-Relays are the servers that carry Nostr posts. Wave | Post connects to six public relays by default and shows them by name in Network. You can add or remove relays in Settings. A red dot means that relay isn't connected right now; the app retries every 15 seconds.
+Relays are the servers that carry Nostr posts. Wave | Post connects to the Wave relay plus six public relays by default and shows them by name in Network. The Wave relay is Wave's own, reachable only through the private route, so it shows as down if you connect directly. Add a relay with the + add relay button or by pressing a, and remove relays in Settings. A red dot means that relay isn't connected right now; the app retries every 15 seconds.
 
 ## RSS feeds
 Add any RSS, Atom or JSON feed in Feeds, or import an OPML file. Feeds are read through the same private route. You can also export your own posts as an RSS feed so anyone can follow you without Nostr.
@@ -45,4 +48,4 @@ On Omarchy, open Wave | Post from the app launcher or run wave-post in a termina
 j and k move, n writes a post, r replies, m mutes, / searches, g h goes home, g f following, g m mentions, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
 
 ## Getting help from Wavey
-Click wavey in the sidebar. In Wave desktop, Wavey answers your questions with your own AI. In the standalone app, Wavey shows these guide topics.
+Click wavey · help in the sidebar or press w, then ask in your own words. Wavey answers from this guide and from its knowledge cards on Theta, and says where each answer came from. In Wave desktop Wavey writes the answer with your own AI, using the same sources. The topic buttons under the chat ask a topic for you.

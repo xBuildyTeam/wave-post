@@ -31,7 +31,17 @@ export class RelayPool {
     return this.relays;
   }
 
+  /** Switch the relay list. Relays that were dropped are disconnected (and stop reconnecting). */
   setRelays(relays: string[]): void {
+    const keep = new Set(relays.map(relayKey));
+    const dropped = this.relays.filter((r) => !keep.has(relayKey(r)));
+    if (dropped.length) {
+      try {
+        this.pool.close(dropped);
+      } catch {
+        /* not connected */
+      }
+    }
     this.relays = [...relays];
   }
 

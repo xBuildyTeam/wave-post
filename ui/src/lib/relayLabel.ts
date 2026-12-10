@@ -2,6 +2,9 @@
 // without `wss://` and without path. A relay whose host is an IP literal shows as "custom relay".
 // Full URLs only appear in Settings > Relays > Edit.
 
+import { WAVE_RELAY } from "../config";
+
+const WAVE_RELAY_HOST = new URL(WAVE_RELAY).hostname;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const IPV6_RE = /^[0-9a-f:]+$/i;
 
@@ -29,6 +32,7 @@ export function relayLabel(url: string): string {
   // URL strips userinfo from hostname already; be explicit about it anyway.
   if (host.includes("@")) return "custom relay";
   // Onion addresses are 56 random characters; show a short, recognisable form.
+  if (host === WAVE_RELAY_HOST) return "wave relay";
   if (host.endsWith(".onion")) return `onion relay ${host.slice(0, 6)}…`;
   const bare = host.replace(/^\[/, "").replace(/\]$/, "");
   const port = parsed.port && parsed.port !== "443" && parsed.port !== "80" ? `:${parsed.port}` : "";

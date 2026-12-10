@@ -1,7 +1,7 @@
 // Feed selection: home is a web of trust (people you follow plus people they follow),
 // following is only people you follow, everyone is the opt-in firehose (SPEC 5).
 import type { NostrEvent } from "../host/types";
-import { STARTER_PUBKEYS } from "../config";
+import { STARTER_PUBKEYS, WAVE_NEWS_PUBKEY } from "../config";
 
 export interface FeedContext {
   follows: ReadonlySet<string>;
@@ -28,7 +28,10 @@ export function secondDegree(followLists: Iterable<string[]>): Set<string> {
 export function homeFeed<T extends NostrEvent>(posts: readonly T[], ctx: FeedContext): T[] {
   const wot = buildWebOfTrust(ctx.follows, ctx.followsOfFollows);
   return posts.filter(
-    (p) => (ctx.selfPubkey === p.pubkey || wot.has(p.pubkey)) && !ctx.muted.has(p.pubkey) && !ctx.blocked.has(p.pubkey),
+    (p) =>
+      (ctx.selfPubkey === p.pubkey || wot.has(p.pubkey) || (!!WAVE_NEWS_PUBKEY && p.pubkey === WAVE_NEWS_PUBKEY)) &&
+      !ctx.muted.has(p.pubkey) &&
+      !ctx.blocked.has(p.pubkey),
   );
 }
 

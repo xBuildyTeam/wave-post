@@ -55,7 +55,10 @@ export interface State {
   pins: Map<string, PinAnnouncement[]>;
   replies: Map<string, number>;
   relayStatus: Map<string, boolean>;
-  waveyChat: Array<{ role: "user" | "assistant"; content: string }>;
+  waveyChat: Array<{ role: "user" | "assistant"; content: string; from?: string }>;
+  /** Wavey's minted knowledge cards, read from Theta (null until loaded). */
+  waveyCards: Array<{ title: string; text: string; from: string }> | null;
+  waveyCardsNote: string;
   waveyBusy: boolean;
   waveyTopic: string | null;
   feeds: Map<string, FeedState>;
@@ -92,6 +95,8 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     replies: new Map(),
     relayStatus: new Map(settings.relays.map((r) => [r, false] as [string, boolean])),
     waveyChat: [],
+    waveyCards: null,
+    waveyCardsNote: "",
     waveyBusy: false,
     waveyTopic: null,
     feeds: new Map(settings.feeds.map((f) => [f.url, { url: f.url, title: f.title, items: [], fetchedAt: 0 }])),

@@ -36,9 +36,10 @@ export function renderModal(state: State): string {
     }
 
     case "key-new": {
+      const adding = !!data.adding;
       return shell(
-        "sign in",
-        `<p>on nostr your key is your account. there's no password and no server account. sign in with a key you already have, or create one here: it's made on this computer and never leaves it.</p>
+        adding ? "add an account" : "sign in",
+        `<p>${adding ? "add another account to this computer, like a news or project account. you can switch between accounts in settings." : "on nostr your key is your account. there's no password and no server account. sign in with a key you already have, or create one here: it's made on this computer and never leaves it."}</p>
          <div class="field"><span>name</span><input type="text" id="key-name" maxlength="40" placeholder="eddie" /></div>
          <div class="field"><span>short bio (optional)</span><textarea id="key-bio" maxlength="200" placeholder="public notes, no servers"></textarea></div>
          <div class="err" id="modal-err"></div>`,
@@ -66,7 +67,7 @@ export function renderModal(state: State): string {
          <div class="field" style="margin-top:10px"><span>passphrase for an encrypted backup file (nip-49)</span><input type="password" id="backup-pass" autocomplete="off" /></div>
          <label class="check"><input type="checkbox" id="backup-lock" /> <span>lock this app with the passphrase (keep the key as ncryptsec)</span></label>
          <div class="err" id="modal-err"></div>`,
-        `<button class="btn ghost" data-action="copy-nsec">copy</button><button class="btn ghost" data-action="save-backup">save encrypted backup</button><button class="btn" data-action="backup-done">done</button>`,
+        `<button class="btn ghost" data-action="copy-nsec">copy</button><button class="btn ghost" data-action="save-backup">save encrypted backup</button><button class="btn" data-action="backup-done">done, i've saved it</button>`,
         "losing your key means losing the account. nobody can recover it.",
       );
     }

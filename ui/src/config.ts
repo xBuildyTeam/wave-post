@@ -1,8 +1,15 @@
 // Fixed Wave Post constants. Everything here is part of the v1 spec (SPEC.md sections 3, 5, 6, 7, 8).
 // Anything a user can change lives in Settings, not here.
 
+/** Wave's own relay: a Tor onion service on Wave's machine (reachable only through the private route). */
+export const WAVE_RELAY = "ws://tynnb5ggzntib5pspnvz4bbyyy5gcdrfu6ppndksbhysiv3ityanvuad.onion";
+
+/** The Wave News account (hex pubkey). Its posts show in everyone's home feed, marked "wave news". Empty until set. */
+export const WAVE_NEWS_PUBKEY = "";
+
 /** Default relays. Not behind Cloudflare as of 2026-12-09 (SPEC 7). */
 export const DEFAULT_RELAYS = [
+  WAVE_RELAY,
   "wss://nos.lol",
   "wss://relay.snort.social",
   "wss://offchain.pub",
@@ -10,6 +17,10 @@ export const DEFAULT_RELAYS = [
   "wss://nostr.bitcoiner.social",
   "wss://nostr.einundzwanzig.space",
 ];
+
+/** Wavey's public listing card on Theta and the signer it must come from (wave.theta). */
+export const WAVEY_LISTING_REF = "v3:392";
+export const WAVE_OFFICIAL_SIGNER = "0x4e96028447b653e43ff359aaff9f79c0479386db";
 
 /** Wave's shared block list (kind 10000). Empty until Wave creates the key (SPEC 6.3). */
 export const WAVE_BLOCKLIST_PUBKEY = "";
@@ -70,6 +81,9 @@ export interface Settings {
   blocklists: string[];
   feeds: RssFeedConfig[];
   muted: string[];
+  /** Accounts on this computer (keys live in the secret store, one per account). */
+  accounts: Array<{ pubkey: string; name: string }>;
+  waveRelayAdded?: boolean;
 }
 
 export interface RssFeedConfig {
@@ -91,5 +105,7 @@ export function defaultSettings(): Settings {
     blocklists: WAVE_BLOCKLIST_PUBKEY ? [WAVE_BLOCKLIST_PUBKEY] : [],
     feeds: [],
     muted: [],
+    accounts: [],
+    waveRelayAdded: true,
   };
 }

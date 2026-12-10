@@ -206,3 +206,9 @@ kbd { font-family: inherit; color: var(--muted); }
 .splash-name .pipe, .logo .pipe { color: var(--muted); font-weight: 400; }
 .splash-sub { color: var(--muted); font-size: 12px; animation: splash-pulse 1.4s ease-in-out infinite; }
 @keyframes splash-pulse { 50% { opacity: 0.35; } }
+.tag.news { color: var(--accent); }
+.modal .err.ok { color: var(--green); }
+.wavey .wv-chat { max-height: calc(100vh - 260px); overflow-y: auto; padding-right: 4px; }
+.wavey .wv-msg.user { align-self: flex-end; max-width: 80%; text-align: right; }
+.wavey .wv-msg.assistant { max-width: 92%; }
+.wavey .wv-from { font-size: 11px; margin-top: 2px; }

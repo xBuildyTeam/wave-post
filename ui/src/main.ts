@@ -5,7 +5,7 @@ import "./styles.css";
 import type { Host, NostrEvent } from "./host/types";
 import { createWebHost } from "./host/web";
 import { createTauriHost, isTauri } from "./host/tauri";
-import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS } from "./config";
+import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
 import {
   createState,
   ingestEvent,
@@ -32,7 +32,7 @@ import { applyTheme } from "./lib/theme";
 import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
 import { renderModal } from "./ui/modals";
-import { GUIDE_TEXT, renderWavey, searchGuide } from "./ui/wavey";
+import { renderWavey, answerFromSources, contextFor, loadWaveyCards, allSources } from "./ui/wavey";
 import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
 
@@ -68,11 +68,25 @@ async function loadSettings(host: Host): Promise<Settings> {
   merged.muted = Array.isArray(stored.muted) ? stored.muted : [];
   merged.blocklists = Array.isArray(stored.blocklists) ? stored.blocklists : base.blocklists;
   merged.profile = { ...base.profile, ...(stored.profile ?? {}) };
+  merged.accounts = Array.isArray(stored.accounts) ? stored.accounts.filter((a) => a && typeof a.pubkey === "string") : [];
+  // Add the Wave relay once for people who installed before it existed. Removing it later sticks.
+  if (!stored.waveRelayAdded) {
+    if (!merged.relays.includes(WAVE_RELAY)) merged.relays = [WAVE_RELAY, ...merged.relays];
+    merged.waveRelayAdded = true;
+  }
   return merged;
 }
 
 /* ---------- rendering ---------- */
 
+let pointerHeld = false;
+let renderPending = false;
+let lastParts: Record<string, string> = {};
+let lastShape = "";
+
+/* The screen is split into regions (rail, head, composer, list, right, footer, dialog). Each
+   repaint only replaces regions whose markup changed, so a streaming feed never rebuilds an open
+   dialog or the sidebar under the pointer. */
 function render(): void {
   const view = state.view;
   const listViews = view === "home" || view === "following" || view === "mentions" || view === "everyone" || view === "profile";
@@ -88,33 +102,65 @@ function render(): void {
       : `<div class="empty">${emptyText(view)}</div>`;
   }
   const canCompose = listViews && !!selfPubkey(state);
-  const kept = keepFields();
-  root.innerHTML = `
-    <div class="win">
-      <aside class="rail">${renderRail(state)}</aside>
-      <section class="main">
-        <div class="main-head">${renderHead(state)}</div>
-        ${canCompose ? composerHtml() : ""}
-        <div class="main-body" id="list">${body}</div>
-      </section>
-      <aside class="right">${renderRight(state)}</aside>
-      <footer class="foot">${renderFooter(state)}</footer>
-    </div>
-    <div id="modal-root">${renderModal(state)}</div>`;
-  const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
-  if (ta) {
-    ta.value = composer;
-    if (!kept.focusId || kept.focusId === "composer-text") {
-      ta.focus();
-      ta.setSelectionRange(composer.length, composer.length);
-    }
+  const parts: Record<string, string> = {
+    ".rail": renderRail(state),
+    ".main-head": renderHead(state),
+    "#compose-slot": canCompose ? composerHtml() : "",
+    "#list": body,
+    ".right": renderRight(state),
+    ".foot": renderFooter(state),
+    "#modal-root": renderModal(state),
+  };
+  const changed = Object.keys(parts).filter((k) => parts[k] !== lastParts[k]);
+  if (changed.length === 0 && lastShape === "win") return;
+  // A button is being pressed: replacing it now would swallow the click. Paint right after release.
+  if (pointerHeld) {
+    renderPending = true;
+    return;
   }
-  restoreFields(kept);
+  const kept = keepFields();
+  if (lastShape !== "win" || !root.querySelector(".win")) {
+    root.innerHTML = `
+    <div class="win">
+      <aside class="rail"></aside>
+      <section class="main">
+        <div class="main-head"></div>
+        <div id="compose-slot"></div>
+        <div class="main-body" id="list"></div>
+      </section>
+      <aside class="right"></aside>
+      <footer class="foot"></footer>
+    </div>
+    <div id="modal-root"></div>`;
+    lastShape = "win";
+    lastParts = {};
+  }
+  for (const k of Object.keys(parts)) {
+    if (parts[k] === lastParts[k]) continue;
+    const el = root.querySelector(k);
+    if (el) el.innerHTML = parts[k];
+  }
+  // A new view starts at the top of the list.
+  if (lastParts.view !== view) {
+    const list = root.querySelector("#list");
+    if (list) list.scrollTop = 0;
+    kept.scroll.delete("#list");
+  }
+  lastParts = { ...parts, view };
+  const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
+  if (ta && ta.value !== composer) ta.value = composer;
+  if (ta && kept.focusId === "composer-text" && document.activeElement !== ta) {
+    ta.focus();
+    const [a, b] = kept.sel ?? [composer.length, composer.length];
+    ta.setSelectionRange(Math.min(a, composer.length), Math.min(b, composer.length));
+  }
+  restoreFields(kept, changed);
 }
 
 /* The whole screen is re-rendered on every update (relay status, the 15 s watchdog, new posts).
    Without this, whatever someone was typing in a dialog or field vanished on the next repaint. */
-type KeptFields = { values: Map<string, string | boolean>; focusId: string | null; sel: [number, number] | null };
+type KeptFields = { values: Map<string, string | boolean>; focusId: string | null; sel: [number, number] | null; scroll: Map<string, number> };
+const SCROLLERS = ["#list", ".right", ".modal", ".rail", ".wv-chat"];
 
 function keepFields(): KeptFields {
   const values = new Map<string, string | boolean>();
@@ -130,19 +176,30 @@ function keepFields(): KeptFields {
   } catch {
     sel = null; // some input types (checkbox, number) don't support selection
   }
-  return { values, focusId, sel };
+  const scroll = new Map<string, number>();
+  for (const sel of SCROLLERS) {
+    const el = root?.querySelector(sel);
+    if (el && el.scrollTop > 0) scroll.set(sel, el.scrollTop);
+  }
+  return { values, focusId, sel, scroll };
 }
 
-function restoreFields(kept: KeptFields): void {
+function restoreFields(kept: KeptFields, changed: string[] = []): void {
+  // Only regions that were replaced lost their state; untouched regions keep theirs as they are.
+  const replaced = (el: Element) => changed.some((k) => el.closest(k));
+  for (const [sel, top] of kept.scroll) {
+    const el = root?.querySelector(sel);
+    if (el && replaced(el)) el.scrollTop = top;
+  }
   for (const [id, v] of kept.values) {
     const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
-    if (!el) continue;
+    if (!el || !replaced(el)) continue;
     if (typeof v === "boolean" && el instanceof HTMLInputElement) el.checked = v;
     else if (typeof v === "string") el.value = v;
   }
   if (kept.focusId && kept.focusId !== "composer-text") {
     const el = document.getElementById(kept.focusId) as HTMLInputElement | HTMLTextAreaElement | null;
-    if (el) {
+    if (el && document.activeElement !== el) {
       el.focus();
       try {
         if (kept.sel) el.setSelectionRange(kept.sel[0], kept.sel[1]);
@@ -172,6 +229,7 @@ function composerHtml(): string {
       <div class="row">
         <div class="left">
           <span class="counter${over ? " over" : ""}" id="counter">${count}/280</span>
+          ${state.settings.accounts.length > 1 && state.identity ? `<span>as ${escapeHtml(authorName(state, state.identity.pubkey))}</span>` : ""}
           <span>to ${relays} ${relays === 1 ? "relay" : "relays"}</span>
           <span class="mut">pow ${state.settings.minDifficulty}</span>
           ${busy ? '<span class="stamp">stamping…</span>' : ""}
@@ -188,6 +246,37 @@ function setStatus(text: string): void {
   state.status = text;
 }
 
+/* ---------- accounts ----------
+   Each account's key sits in the secret store under its own name; the active one is also in
+   SECRET_NSEC. Several accounts can't be combined with the passphrase lock (it covers one key). */
+const acctSecret = (pubkey: string) => `acct-${pubkey.slice(0, 32)}`;
+
+async function rememberAccount(nsec: string, pubkey: string, name: string): Promise<void> {
+  await state.host.secrets.set(acctSecret(pubkey), nsec);
+  const list = state.settings.accounts.filter((a) => a.pubkey !== pubkey);
+  const old = state.settings.accounts.find((a) => a.pubkey === pubkey);
+  list.push({ pubkey, name: name || old?.name || "" });
+  state.settings.accounts = list;
+  saveSettings();
+}
+
+async function switchAccount(pubkey: string): Promise<void> {
+  const nsec = await state.host.secrets.get(acctSecret(pubkey));
+  const key = nsec ? importSecretKey(nsec) : null;
+  if (!nsec || !key) {
+    setStatus("that account's key is missing on this computer");
+    render();
+    return;
+  }
+  await state.host.secrets.set(SECRET_NSEC, nsec);
+  state.settings.pubkey = pubkey;
+  const acct = state.settings.accounts.find((a) => a.pubkey === pubkey);
+  state.settings.profile = { name: acct?.name ?? "", about: "" };
+  await state.host.store.set(APP_KEY, state.settings);
+  // A clean start for the new account: its follows, mutes and mentions all differ.
+  window.location.reload();
+}
+
 /* ---------- first run ---------- */
 
 async function loadIdentity(): Promise<void> {
@@ -201,7 +290,11 @@ async function loadIdentity(): Promise<void> {
   const nsec = await state.host.secrets.get(SECRET_NSEC);
   if (nsec) {
     const key = importSecretKey(nsec);
-    if (key) state.identity = identityFromSecretKey(key);
+    if (key) {
+      state.identity = identityFromSecretKey(key);
+      const me = state.identity;
+      if (!state.settings.accounts.some((a) => a.pubkey === me.pubkey)) await rememberAccount(nsec, me.pubkey, state.settings.profile.name);
+    }
   }
 }
 
@@ -224,6 +317,10 @@ function relayStatusRefresh(): void {
 async function connectAndLoad(): Promise<void> {
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
+    // Never keep or open relay connections while the private route is down.
+    pool.close();
+    pool.setRelays([]);
+    for (const url of state.settings.relays) state.relayStatus.set(url, false);
     state.loading = false;
     setStatus("private route is off");
     render();
@@ -245,6 +342,7 @@ async function connectAndLoad(): Promise<void> {
     { kinds: [NOSTR_KINDS.label], limit: 200, "#L": ["wave.post"] },
   ];
   if (me) filters.push({ kinds: [NOSTR_KINDS.post], authors: [me], limit: 100 });
+  if (WAVE_NEWS_PUBKEY) filters.push({ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.profile], authors: [WAVE_NEWS_PUBKEY], limit: 50 });
   const events = await pool.fetch(filters, {
     timeoutMs: 8000,
     onEvent: (ev) => {
@@ -360,6 +458,16 @@ async function publishProfile(name: string, about: string): Promise<void> {
 
 /* ---------- actions ---------- */
 
+/** Dialogs that only close through their own buttons: setup steps, keys, and anything with typed text. */
+const STICKY_MODALS = new Set(["consent", "key-new", "import", "backup", "unlock", "mint-pin", "mint-badge-confirm"]);
+function modalIsSticky(): boolean {
+  if (!state.modal) return false;
+  if (STICKY_MODALS.has(state.modal)) return true;
+  // Any dialog someone has typed into stays open on a stray click or Escape.
+  const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#modal-root input[type=text], #modal-root input[type=url], #modal-root input[type=password], #modal-root textarea");
+  return [...fields].some((f) => f.value.trim() !== "" && f.defaultValue !== f.value);
+}
+
 function modalError(text: string): void {
   const el = document.getElementById("modal-err");
   if (el) el.textContent = text;
@@ -379,6 +487,10 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       state.modal = null;
       render();
       if (state.view === "feeds") void refreshFeeds();
+      if (state.view === "wavey") {
+        void ensureWaveyCards();
+        scrollWavey();
+      }
       return;
 
     case "select": {
@@ -400,8 +512,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       return;
 
     case "wavey-topic":
-      state.waveyTopic = data.topic ?? null;
-      render();
+      if (data.topic) await askWavey(data.topic);
       return;
 
     case "wavey-ask":
@@ -429,15 +540,17 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     case "create-key": {
       const name = value("key-name");
       const bio = value("key-bio");
+      if (state.identity && state.settings.passphraseLock) return modalError("remove the passphrase lock (settings) to use more than one account.");
       const secret = newSecretKey();
       const identity = identityFromSecretKey(secret);
       await state.host.secrets.set(SECRET_NSEC, identity.nsec);
+      await rememberAccount(identity.nsec, identity.pubkey, name);
       state.identity = identity;
       state.settings.pubkey = identity.pubkey;
       state.settings.profile = { name, about: bio };
       saveSettings();
       state.modal = "backup";
-      state.modalData = { nsec: identity.nsec };
+      state.modalData = { nsec: identity.nsec, fresh: "1" };
       render();
       if (name || bio) void publishProfile(name, bio);
       return;
@@ -448,9 +561,17 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       const pass = value("import-pass");
       const secret = importSecretKey(input, pass || undefined);
       if (!secret) return modalError("that is not an nsec, ncryptsec or 64 character hex key.");
+      if (state.identity && state.settings.passphraseLock) return modalError("remove the passphrase lock (settings) to use more than one account.");
       const identity = identityFromSecretKey(secret);
       await state.host.secrets.set(SECRET_NSEC, identity.nsec);
       await state.host.secrets.set(SECRET_NCRYPTSEC, null);
+      await rememberAccount(identity.nsec, identity.pubkey, "");
+      if (state.settings.accounts.length > 1) {
+        state.settings.pubkey = identity.pubkey;
+        await state.host.store.set(APP_KEY, state.settings);
+        window.location.reload();
+        return;
+      }
       state.identity = identity;
       state.locked = false;
       state.settings.pubkey = identity.pubkey;
@@ -481,8 +602,14 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
         const key = importSecretKey(nsec);
         if (!key) throw new Error("bad key");
         const ncryptsec = encryptSecretKey(key, pass);
-        await state.host.saveFile("wave-post-backup.ncryptsec.txt", ncryptsec);
+        const saved = await state.host.saveFile("wave-post-backup.ncryptsec.txt", ncryptsec);
+        if (saved === false) return modalError("not saved. try again, or copy the key instead.");
         setStatus("encrypted backup saved");
+        const el = document.getElementById("modal-err");
+        if (el) {
+          el.textContent = "encrypted backup saved. press done when you're ready.";
+          el.classList.add("ok");
+        }
       } catch (err) {
         modalError(String(err));
       }
@@ -494,16 +621,23 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       const pass = value("backup-pass");
       if (lock?.checked) {
         if (!pass) return modalError("a passphrase is needed to lock the app.");
+        if (state.settings.accounts.length > 1) return modalError("the passphrase lock works with one account. remove the other accounts first, or untick the lock.");
         const key = state.identity?.secretKey;
         if (key) {
           const ncryptsec = encryptSecretKey(key, pass);
           await state.host.secrets.set(SECRET_NCRYPTSEC, ncryptsec);
           await state.host.secrets.set(SECRET_NSEC, null);
+          if (state.identity) await state.host.secrets.set(acctSecret(state.identity.pubkey), null);
           state.settings.passphraseLock = true;
           saveSettings();
         }
       }
       state.modal = null;
+      if (state.settings.accounts.length > 1 && state.modalData.fresh !== undefined) {
+        window.location.reload();
+        return;
+      }
+      setStatus("you're all set");
       render();
       void connectAndLoad();
       return;
@@ -542,6 +676,32 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       saveSettings();
       pool.setRelays(currentRelays());
       state.modal = null;
+      render();
+      return;
+    }
+
+    case "add-account":
+      if (state.settings.passphraseLock) {
+        setStatus("remove the passphrase lock to use more than one account");
+        render();
+        return;
+      }
+      state.modal = "key-new";
+      state.modalData = { adding: "1" };
+      render();
+      return;
+
+    case "switch-account":
+      if (data.pubkey && data.pubkey !== selfPubkey(state)) await switchAccount(data.pubkey);
+      return;
+
+    case "remove-account": {
+      const pk = data.pubkey;
+      if (!pk || pk === selfPubkey(state)) return;
+      await state.host.secrets.set(acctSecret(pk), null);
+      state.settings.accounts = state.settings.accounts.filter((a) => a.pubkey !== pk);
+      saveSettings();
+      setStatus("account removed from this computer");
       render();
       return;
     }
@@ -848,29 +1008,58 @@ async function refreshFeeds(): Promise<void> {
 
 /* ---------- wavey ---------- */
 
-async function askWavey(): Promise<void> {
+async function askWavey(question?: string): Promise<void> {
   const input = document.getElementById("wavey-q") as HTMLInputElement | null;
-  const q = (input?.value ?? "").trim();
+  const q = (question ?? input?.value ?? "").trim();
   if (!q || state.waveyBusy) return;
+  if (input) input.value = "";
+  state.waveyChat.push({ role: "user", content: q });
   const wavey = state.host.wavey;
   if (!wavey) {
-    const hits = searchGuide(q);
-    state.waveyTopic = hits[0]?.title ?? null;
-    if (!hits.length) setStatus("nothing in the guide matches that. try other words or pick a topic.");
+    state.waveyChat.push({ role: "assistant", ...answerFromSources(q, allSources(state)) });
     render();
+    scrollWavey();
     return;
   }
-  state.waveyChat.push({ role: "user", content: q });
   state.waveyBusy = true;
   render();
+  scrollWavey();
   try {
-    const r = await wavey.ask(state.waveyChat.slice(-12), GUIDE_TEXT);
-    state.waveyChat.push({ role: "assistant", content: r.text?.trim() || r.error || "wavey couldn't answer that right now." });
+    const r = await wavey.ask(
+      state.waveyChat.slice(-12).map((m) => ({ role: m.role, content: m.content })),
+      contextFor(q, allSources(state)),
+    );
+    const text = r.text?.trim();
+    // No AI set up in Wave desktop: answer from the sources instead of failing.
+    state.waveyChat.push(text ? { role: "assistant", content: text } : { role: "assistant", ...answerFromSources(q, allSources(state)) });
   } catch {
-    state.waveyChat.push({ role: "assistant", content: "wavey couldn't answer that right now." });
+    state.waveyChat.push({ role: "assistant", ...answerFromSources(q, allSources(state)) });
   } finally {
     state.waveyBusy = false;
     render();
+    scrollWavey();
+  }
+}
+
+function scrollWavey(): void {
+  const el = document.querySelector(".wv-chat");
+  if (el) el.scrollTop = el.scrollHeight;
+  (document.getElementById("wavey-q") as HTMLInputElement | null)?.focus();
+}
+
+let waveyLoading = false;
+async function ensureWaveyCards(): Promise<void> {
+  if (state.waveyCards || waveyLoading) return;
+  waveyLoading = true;
+  try {
+    const cards = await loadWaveyCards((ref) => state.host.chain.readCard(ref), state.host.store);
+    state.waveyCards = cards;
+    state.waveyCardsNote = "";
+  } catch {
+    state.waveyCardsNote = "wavey's cards load once the route is up";
+  } finally {
+    waveyLoading = false;
+    if (state.view === "wavey") render();
   }
 }
 
@@ -879,6 +1068,7 @@ async function askWavey(): Promise<void> {
    route status, and if the route is usable but no relay is connected, connect and load again. */
 let watchdogTimer: number | null = null;
 let watchdogBusy = false;
+let lastRouteTry = 0;
 function startRelayWatchdog(): void {
   if (watchdogTimer !== null) return;
   watchdogTimer = window.setInterval(async () => {
@@ -890,7 +1080,12 @@ function startRelayWatchdog(): void {
       relayStatusRefresh();
       const anyUp = [...state.relayStatus.values()].some(Boolean);
       const usable = state.network.mode === "direct" || state.network.privateReady;
+      if (!usable && !modalIsSticky() && Date.now() - lastRouteTry > 45_000) {
+        lastRouteTry = Date.now();
+        void state.host.network.startPrivate().catch(() => false);
+      }
       if (usable && (!anyUp || !before)) await connectAndLoad();
+      else if (!usable && anyUp) await connectAndLoad(); // drops connections while the route is down
       else render();
     } finally {
       watchdogBusy = false;
@@ -929,6 +1124,7 @@ function onKeyDown(ev: KeyboardEvent): void {
   const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 
   if (ev.key === "Escape") {
+    if (state.modal && modalIsSticky()) return;
     if (state.modal) {
       state.modal = null;
       state.modalData = {};
@@ -983,7 +1179,8 @@ function onKeyDown(ev: KeyboardEvent): void {
       state.view = "wavey";
       state.modal = null;
       render();
-      (document.getElementById("wavey-q") as HTMLInputElement | null)?.focus();
+      void ensureWaveyCards();
+      scrollWavey();
       return;
     case "j":
       ev.preventDefault();
@@ -1021,6 +1218,11 @@ function onKeyDown(ev: KeyboardEvent): void {
       render();
       return;
     }
+    case "a":
+      state.modal = "relay-add";
+      state.modalData = {};
+      render();
+      return;
     case "?":
       state.modal = "help";
       render();
@@ -1073,6 +1275,25 @@ async function boot(): Promise<void> {
   if (read) state.read = new Set(read);
 
   document.addEventListener("keydown", onKeyDown);
+  // A drag that starts inside a dialog (selecting text) and ends on the backdrop is not a backdrop click.
+  let downTarget: EventTarget | null = null;
+  root.addEventListener("mousedown", (ev) => {
+    downTarget = ev.target;
+    pointerHeld = true;
+  });
+  window.addEventListener("mouseup", () => {
+    pointerHeld = false;
+    // Let the click handler run first, then paint whatever was held back.
+    window.setTimeout(() => {
+      if (renderPending) {
+        renderPending = false;
+        render();
+      }
+    }, 0);
+  });
+  window.addEventListener("blur", () => {
+    pointerHeld = false;
+  });
   root.addEventListener("click", (ev) => {
     const target = (ev.target as HTMLElement).closest("[data-action]") as HTMLElement | null;
     if (!target) return;
@@ -1080,7 +1301,7 @@ async function boot(): Promise<void> {
     if (!action) return;
     // The overlay only closes on a click on the dimmed backdrop itself. Clicks inside the dialog
     // (into a field, on text) bubble up to it and must not close it.
-    if (action === "overlay" && ev.target !== target) return;
+    if (action === "overlay" && (ev.target !== target || downTarget !== target || modalIsSticky())) return;
     ev.preventDefault();
     void handleAction(action, target);
   });

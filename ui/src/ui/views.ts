@@ -4,7 +4,7 @@ import { authorName, selfPubkey } from "../state";
 import { escapeHtml } from "../lib/text";
 import { npubOf } from "../lib/keys";
 import { relayLabel } from "../lib/relayLabel";
-import { WAVE_BLOCKLIST_PUBKEY } from "../config";
+import { WAVE_BLOCKLIST_PUBKEY, WAVE_NEWS_PUBKEY } from "../config";
 
 function row(label: string, value: string, action = ""): string {
   const button = action ? `<button class="btn small ghost" data-action="${action}">edit</button>` : "";
@@ -25,6 +25,18 @@ export function renderSettings(state: State): string {
         </span>
       </div>`,
     )
+    .join("");
+  const accounts = state.settings.accounts
+    .map((a) => {
+      const active = a.pubkey === me;
+      const label = a.name || authorName(state, a.pubkey) || npubOf(a.pubkey).slice(0, 14) + "…";
+      return `
+      <div class="list-row">
+        <span>${escapeHtml(label)}${a.pubkey === WAVE_NEWS_PUBKEY && WAVE_NEWS_PUBKEY ? ' <span class="tag news">wave news</span>' : ""}</span>
+        <span class="mut">${escapeHtml(npubOf(a.pubkey).slice(0, 16))}…</span>
+        <span>${active ? '<span class="mut">active</span>' : `<button class="btn small ghost" data-action="switch-account" data-pubkey="${a.pubkey}">switch</button> <button class="btn small ghost" data-action="remove-account" data-pubkey="${a.pubkey}">remove</button>`}</span>
+      </div>`;
+    })
     .join("");
   const feeds = state.settings.feeds
     .map(
@@ -56,7 +68,14 @@ export function renderSettings(state: State): string {
         <button class="btn small ghost" data-action="modal" data-modal="profile-edit">edit profile</button>
         <button class="btn small ghost" data-action="show-backup">back up key</button>
         <button class="btn small ghost" data-action="toggle-lock">${state.settings.passphraseLock ? "remove passphrase lock" : "add passphrase lock"}</button>
+        <button class="btn small ghost" data-action="modal" data-modal="mint-badge">theta badge</button>
       </div>
+    </div>
+
+    <div class="box">
+      <h4>accounts on this computer</h4>
+      ${accounts || '<div class="row"><span class="mut">just this one</span></div>'}
+      <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="add-account">add account</button></div>
     </div>
 
     <div class="box">
@@ -84,7 +103,7 @@ export function renderSettings(state: State): string {
       <h4>block lists</h4>
       <p class="hint">kind 10000 lists from other keys. ${WAVE_BLOCKLIST_PUBKEY ? "the wave list is included by default." : "wave has no list key yet, so this is empty by default."}</p>
       ${blocklists || '<div class="row"><span class="mut">none</span></div>'}
-      <div class="field" style="margin-top:8px"><input type="text" id="blocklist-input" placeholder="npub or hex key of a block list" /></div>
+      <div class="field" style="margin-top:8px"><input type="text" id="blocklist-key" placeholder="npub or hex key of a block list" /></div>
       <button class="btn small ghost" data-action="add-blocklist">add block list</button>
     </div>
 
