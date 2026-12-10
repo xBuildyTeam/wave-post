@@ -77,21 +77,28 @@ fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
 }
 
+/// Hosts used to prove the route works. Some relays refuse Tor exits (nos.lol does), so the
+/// route counts as ready as soon as any one of them answers through it.
+const CHECK_HOSTS: [&str; 4] = ["relay.snort.social", "nostr.bitcoiner.social", "relay.damus.io", "nos.lol"];
+
 /// Asks the SOCKS proxy to open a connection to a public relay. Succeeds only once arti/Tor has
-/// actually bootstrapped. Uses a domain name (remote DNS), so nothing is resolved locally.
+/// actually bootstrapped. Uses domain names (remote DNS), so nothing is resolved locally.
 fn socks_reaches(port: u16) -> bool {
+    CHECK_HOSTS.iter().any(|h| socks_reaches_host(port, h.as_bytes()))
+}
+
+fn socks_reaches_host(port: u16, host: &[u8]) -> bool {
     use std::io::{Read, Write};
-    const HOST: &[u8] = b"nos.lol";
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = s.set_read_timeout(Some(Duration::from_secs(8)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = [0u8; 10];
     if s.write_all(&[5, 1, 0]).is_err() || s.read_exact(&mut buf[..2]).is_err() || buf[..2] != [5, 0] {
         return false;
     }
-    let mut req = vec![5, 1, 0, 3, HOST.len() as u8];
-    req.extend_from_slice(HOST);
+    let mut req = vec![5, 1, 0, 3, host.len() as u8];
+    req.extend_from_slice(host);
     req.extend_from_slice(&443u16.to_be_bytes());
     if s.write_all(&req).is_err() || s.read_exact(&mut buf[..2]).is_err() {
         return false;
@@ -123,6 +130,7 @@ pub fn detail_for(mode: Mode, ready: bool, source: Source) -> String {
         (Mode::Private, true, Source::Arti) => "private route on (arti): relays see the route, not you".into(),
         (Mode::Private, true, _) => "private route on (tor): relays see the route, not you".into(),
         (Mode::Private, false, Source::Arti) => "private route starting (arti). the first start can take a minute".into(),
+        (Mode::Private, false, Source::Tor) => "tor is running but no relay answered through it yet. retrying".into(),
         (Mode::Private, false, _) => "private route is off: install arti or start tor, or connect directly".into(),
     }
 }

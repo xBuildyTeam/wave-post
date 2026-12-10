@@ -541,7 +541,7 @@ async function post(text: string, parent?: NostrEvent): Promise<void> {
     const template = {
       kind: NOSTR_KINDS.post,
       created_at: Math.floor(Date.now() / 1000),
-      tags: parent ? replyTags(parent, rootOf(parent)) : [],
+      tags: [...(parent ? replyTags(parent, rootOf(parent)) : []), ["client", "wave-post"]],
       content: trimmed,
     };
     const ev = await stamp(template, me.secretKey, state.settings.minDifficulty);
