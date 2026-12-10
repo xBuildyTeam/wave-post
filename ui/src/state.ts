@@ -20,7 +20,7 @@ import { homeFeed, followingFeed, mentionFeed, authorFeed, sortByNewest, buildWe
 import type { VerifiedBadge } from "./lib/badge";
 import type { FeedItem } from "./lib/rss";
 
-export type View = "home" | "following" | "mentions" | "everyone" | "feeds" | "profile" | "network" | "settings";
+export type View = "home" | "following" | "mentions" | "everyone" | "feeds" | "profile" | "network" | "settings" | "wavey";
 
 export interface Post extends NostrEvent {
   pow: number;
@@ -55,6 +55,9 @@ export interface State {
   pins: Map<string, PinAnnouncement[]>;
   replies: Map<string, number>;
   relayStatus: Map<string, boolean>;
+  waveyChat: Array<{ role: "user" | "assistant"; content: string }>;
+  waveyBusy: boolean;
+  waveyTopic: string | null;
   feeds: Map<string, FeedState>;
   read: Set<string>;
   hidden: Map<string, string[]>;
@@ -88,6 +91,9 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     pins: new Map(),
     replies: new Map(),
     relayStatus: new Map(settings.relays.map((r) => [r, false] as [string, boolean])),
+    waveyChat: [],
+    waveyBusy: false,
+    waveyTopic: null,
     feeds: new Map(settings.feeds.map((f) => [f.url, { url: f.url, title: f.title, items: [], fetchedAt: 0 }])),
     read: new Set(),
     hidden: new Map(),

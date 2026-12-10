@@ -184,3 +184,18 @@ kbd { font-family: inherit; color: var(--muted); }
   .win { grid-template-columns: minmax(0, 1fr); }
   .rail { display: none; }
 }
+
+/* wave | post name and sign-in */
+.logo .pipe { color: var(--muted); font-weight: 400; padding: 0 2px; }
+.btn.signin { margin: 6px 0 2px; }
+
+/* wavey */
+.wavey .wv-chat { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.wavey .wv-msg p { margin: 2px 0 0; white-space: normal; }
+.wavey .wv-msg.assistant b { color: var(--accent); }
+.wavey .wv-ask { display: flex; gap: 8px; margin: 10px 0; }
+.wavey .wv-ask input { flex: 1; }
+.wavey .wv-card { border: 1px solid var(--line, var(--muted)); padding: 10px 12px; margin: 10px 0; }
+.wavey .wv-card p { margin: 6px 0 0; }
+.wavey .wv-topics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wavey .wv-topic.on { color: var(--accent); }

@@ -47,8 +47,16 @@ export interface MintResult {
   hash?: string;
 }
 
+export interface WaveyMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface Host {
   kind: "tauri" | "wave-desktop" | "web";
+  /** Wavey, the Wave guide. Only Wave desktop answers with an AI (the user's own); the
+   *  standalone app shows the bundled how-to topics instead. `guide` is the Wave | Post how-to. */
+  wavey?: { ask(messages: WaveyMessage[], guide: string): Promise<{ text?: string; error?: string }> };
   secrets: {
     get(k: string): Promise<string | null>;
     set(k: string, v: string | null): Promise<void>;

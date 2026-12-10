@@ -32,6 +32,7 @@ import { applyTheme } from "./lib/theme";
 import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
 import { renderModal } from "./ui/modals";
+import { GUIDE_TEXT, renderWavey, searchGuide } from "./ui/wavey";
 import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
 
@@ -79,6 +80,7 @@ function render(): void {
   if (view === "feeds") body = renderRssList(state);
   else if (view === "settings") body = renderSettings(state);
   else if (view === "network") body = renderNetwork(state);
+  else if (view === "wavey") body = renderWavey(state);
   else {
     const posts = visiblePosts(state);
     body = posts.length
@@ -352,13 +354,17 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       render();
       return;
 
+    case "wavey-topic":
+      state.waveyTopic = data.topic ?? null;
+      render();
+      return;
+
+    case "wavey-ask":
+      await askWavey();
+      return;
+
     case "close-modal":
     case "overlay":
-      if (action === "overlay" && el !== el.parentElement) {
-        // clicks inside the modal bubble here; only close on the overlay itself
-        const target = el as HTMLElement;
-        if (target.classList.contains("modal")) return;
-      }
       state.modal = null;
       state.modalData = {};
       render();
@@ -370,6 +376,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       state.settings.consent = true;
       saveSettings();
       state.modal = selfPubkey(state) ? null : "key-new";
+      void connectAndLoad();
       render();
       return;
     }
@@ -794,6 +801,34 @@ async function refreshFeeds(): Promise<void> {
   if (state.view === "feeds") render();
 }
 
+/* ---------- wavey ---------- */
+
+async function askWavey(): Promise<void> {
+  const input = document.getElementById("wavey-q") as HTMLInputElement | null;
+  const q = (input?.value ?? "").trim();
+  if (!q || state.waveyBusy) return;
+  const wavey = state.host.wavey;
+  if (!wavey) {
+    const hits = searchGuide(q);
+    state.waveyTopic = hits[0]?.title ?? null;
+    if (!hits.length) setStatus("nothing in the guide matches that. try other words or pick a topic.");
+    render();
+    return;
+  }
+  state.waveyChat.push({ role: "user", content: q });
+  state.waveyBusy = true;
+  render();
+  try {
+    const r = await wavey.ask(state.waveyChat.slice(-12), GUIDE_TEXT);
+    state.waveyChat.push({ role: "assistant", content: r.text?.trim() || r.error || "wavey couldn't answer that right now." });
+  } catch {
+    state.waveyChat.push({ role: "assistant", content: "wavey couldn't answer that right now." });
+  } finally {
+    state.waveyBusy = false;
+    render();
+  }
+}
+
 /* ---------- relay watchdog ----------
    Tor/arti can take a minute to bootstrap on first run, and relays drop. Every 15 s: refresh the
    route status, and if the route is usable but no relay is connected, connect and load again. */
@@ -868,6 +903,10 @@ function onKeyDown(ev: KeyboardEvent): void {
         void post(composer);
       }
     }
+    if (target?.id === "wavey-q" && ev.key === "Enter") {
+      ev.preventDefault();
+      void askWavey();
+    }
     if (target?.id === "reply-text" && ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
       const button = document.querySelector('[data-action="send-reply"]');
@@ -895,6 +934,12 @@ function onKeyDown(ev: KeyboardEvent): void {
   }
 
   switch (ev.key) {
+    case "w":
+      state.view = "wavey";
+      state.modal = null;
+      render();
+      (document.getElementById("wavey-q") as HTMLInputElement | null)?.focus();
+      return;
     case "j":
       ev.preventDefault();
       moveSelection(1);
@@ -988,6 +1033,9 @@ async function boot(): Promise<void> {
     if (!target) return;
     const action = target.dataset.action;
     if (!action) return;
+    // The overlay only closes on a click on the dimmed backdrop itself. Clicks inside the dialog
+    // (into a field, on text) bubble up to it and must not close it.
+    if (action === "overlay" && ev.target !== target) return;
     ev.preventDefault();
     void handleAction(action, target);
   });
@@ -1009,10 +1057,8 @@ async function boot(): Promise<void> {
   firstRun();
   render();
 
-  if (state.settings.consent && (selfPubkey(state) || state.locked)) {
-    if (state.locked) return;
-    void connectAndLoad();
-  }
+  // Reading needs no key: connect as soon as consent is given. Posting asks for a key.
+  if (state.settings.consent && !state.locked) void connectAndLoad();
   startFeedTimer();
 }
 

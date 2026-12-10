@@ -1,0 +1,48 @@
+# Wave | Post how-to
+
+Draft for Wavey's knowledge cards. Each `##` section becomes one card when minted.
+
+## What Wave | Post is
+Wave | Post is a public, text-only feed that keeps working when the big clouds go down. It runs on Nostr, an open network of independent relays, so no single company can switch it off. You don't need a Wave account: your key is your account. Posts are plain text, up to 280 characters, with no images and no tracking.
+
+## Signing in
+On Nostr your key is your account. There's no password and no server account. Click "sign in or create a key" under the sidebar. To use a key you already have from another Nostr app, choose "sign in with my key" and paste your nsec (or an encrypted ncryptsec with its passphrase). To start fresh, type a name and choose "create key". The key is made on your computer and never leaves it.
+
+## Backing up your key
+Losing your key means losing the account, and nobody can recover it. Right after creating a key, Wave | Post shows it once: copy it somewhere safe, or save an encrypted backup file with a passphrase from Settings > backup key. You can also lock the app with a passphrase so the key is stored encrypted.
+
+## Reading without signing in
+You can read Home, Everyone and RSS feeds without a key. Signing in is only needed to post, reply, follow, mute or edit your profile.
+
+## Posting and replying
+Press n (or click the box at the top) to write a post, then press Enter or click post. Before sending, Wave | Post spends a couple of seconds stamping the post with proof of work, which makes spam expensive. Select a post with j and k and press r to reply. Posts are public and copies can't be recalled; a delete is only a request that relays may ignore.
+
+## Your profile
+Open profile (g p) and choose edit profile to set your name and bio. Saving publishes your profile to the relays, so it takes effect everywhere on Nostr.
+
+## The feeds
+Home shows the people you follow plus the people they follow, which keeps spam out. Following shows only people you follow. Mentions shows replies and mentions of you. Everyone is the raw firehose and is off by default; turn it on in Settings. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
+
+## Blocking spam
+Press m on a post to mute its author. Reporting a post as spam also mutes it. Wave | Post subscribes to shared block lists you can turn off in Settings, hides posts without enough proof of work from people outside your network, and filters repeated text and link floods.
+
+## The private route
+By default Wave | Post connects through Tor (arti on Omarchy), so relays and feeds see the route, not your IP address. On first start the route can take about a minute to come up; the relay dots turn green on their own. If you choose "connect directly", every relay can see your IP address. Wave | Post never shows IP addresses or raw relay addresses on screen.
+
+## Relays
+Relays are the servers that carry Nostr posts. Wave | Post connects to six public relays by default and shows them by name in Network. You can add or remove relays in Settings. A red dot means that relay isn't connected right now; the app retries every 15 seconds.
+
+## RSS feeds
+Add any RSS, Atom or JSON feed in Feeds, or import an OPML file. Feeds are read through the same private route. You can also export your own posts as an RSS feed so anyone can follow you without Nostr.
+
+## Wave badges
+Wave badges are proofs minted on Theta. A profile badge links your Nostr key to your Wave wallet, signed by both, so it can't be faked. "Pinned on Theta" keeps a permanent copy of a post. Anyone can check a badge without a wallet. Minting happens in Wave | Post inside Wave desktop and always goes through your wallet's approval window, with a dry run first.
+
+## Where to find Wave | Post
+On Omarchy, open Wave | Post from the app launcher or run wave-post in a terminal. In Wave desktop, open the dApps app, go to Official Wave apps and choose Wave | Post. It opens in its own window.
+
+## Keyboard shortcuts
+j and k move, n writes a post, r replies, m mutes, / searches, g h goes home, g f following, g m mentions, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
+
+## Getting help from Wavey
+Click wavey in the sidebar. In Wave desktop, Wavey answers your questions with your own AI. In the standalone app, Wavey shows these guide topics.

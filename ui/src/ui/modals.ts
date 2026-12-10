@@ -25,7 +25,7 @@ export function renderModal(state: State): string {
     case "consent": {
       const points = CONSENT_POINTS.map((p) => `<li>${escapeHtml(p)}</li>`).join("");
       return shell(
-        "wave post",
+        "wave | post",
         `<p>a public, text-only feed on nostr. it keeps working when the big clouds go down, and you need no wave account: your key is your account.</p>
          <p>before you start, these four things are true:</p>
          <ul>${points}</ul>
@@ -37,12 +37,12 @@ export function renderModal(state: State): string {
 
     case "key-new": {
       return shell(
-        "create a key",
-        `<p>a new key is generated on this computer. nothing leaves it.</p>
+        "sign in",
+        `<p>on nostr your key is your account. there's no password and no server account. sign in with a key you already have, or create one here: it's made on this computer and never leaves it.</p>
          <div class="field"><span>name</span><input type="text" id="key-name" maxlength="40" placeholder="eddie" /></div>
          <div class="field"><span>short bio (optional)</span><textarea id="key-bio" maxlength="200" placeholder="public notes, no servers"></textarea></div>
          <div class="err" id="modal-err"></div>`,
-        `${cancel}<button class="btn ghost" data-action="modal" data-modal="import">import a key instead</button><button class="btn" data-action="create-key">create key</button>`,
+        `${cancel}<button class="btn ghost" data-action="modal" data-modal="import">sign in with my key</button><button class="btn" data-action="create-key">create key</button>`,
       );
     }
 

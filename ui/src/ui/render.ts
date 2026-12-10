@@ -29,6 +29,7 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
   { view: "profile", label: "profile", keys: "g p" },
   { view: "network", label: "network", keys: "g n" },
   { view: "settings", label: "settings", keys: "," },
+  { view: "wavey", label: "wavey · help", keys: "w" },
 ];
 
 export function renderRail(state: State): string {
@@ -47,13 +48,13 @@ export function renderRail(state: State): string {
       ? `<b>● private route ${state.network.privateReady ? "on" : "off"}</b>`
       : `<span class="warn">● direct, relays see you</span>`;
   return `
-    <div class="logo">wave post<small>public notes, no servers</small></div>
+    <div class="logo">wave <span class="pipe">|</span> post<small>public notes, no servers</small></div>
     <div class="nav">${items}</div>
     <div class="nav">${everyone}</div>
     <div class="me">
       signed in as<br />
       <span class="name">${escapeHtml(name)}</span><br />
-      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))}` : "no key yet"}<br />
+      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))}<br />` : `<button class="btn signin" data-action="modal" data-modal="key-new">sign in or create a key</button><br />`}
       ${route}
     </div>`;
 }
@@ -68,6 +69,7 @@ export function renderHead(state: State): string {
     profile: state.profilePubkey ? authorName(state, state.profilePubkey) : "profile",
     network: "network",
     settings: "settings",
+    wavey: "wavey",
   };
   const parts: string[] = [];
   if (state.view === "home") {

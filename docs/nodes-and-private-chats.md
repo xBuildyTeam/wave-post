@@ -16,10 +16,20 @@ Decided with Eddie on 2026-12-10. This is a design note only; nothing here is bu
 - Every message is signed and carries the hash of the message before it, so both sides hold the same chain and any edit, gap or reordering shows.
 - End to end encryption uses Wave Vault PV2 (ML-KEM-1024 with P-384), not a second scheme.
 - Delivery is device to device over Tor onion services when both are online. Observers can't see who talks to whom.
-- **Offline delivery: sealed drop-off (decided).** When the other person is offline, a node holds the sealed message, which it can't read, until it's delivered, then deletes it. Undelivered drops expire after 7 days. Drop-offs are addressed so the holding node doesn't learn who sent the message.
+- **Offline delivery: sealed drop-off (decided).** When the other person is offline, a node holds the sealed message, which it can't read, until it's delivered, then deletes it. Undelivered drops expire after 7 days (decided). Drop-offs are addressed so the holding node doesn't learn who sent the message.
 - A user's own devices sync the chat over Wave Sync (encrypted transfer between devices), so losing one device doesn't lose the history.
 - Optional proof: either person can mint only a fingerprint of the chat state on Theta. Nothing readable goes on chain.
 - Deletes remove your own copy only. The app says plainly that the other person keeps theirs.
+
+## Group chats (decided)
+
+- Up to 8 people. Every member holds the full chain.
+- A member who was offline resyncs on return: their app compares chain heads with the other members and fetches what's missing, sealed drop-offs first. Gaps and forks show in the chat.
+
+## Other Nostr apps (decided: the user's choice, per chat)
+
+- Default: Wave-only. Full guarantees: the ledger, post-quantum PV2 encryption and sealed drop-off.
+- Option: "also reachable from other Nostr apps". Uses the Nostr private message standard (NIP-17 gift wrap), so people on Damus, Primal or Amethyst can talk to you. The app says plainly what that chat gives up: no post-quantum encryption, no shared ledger, and other apps may store messages on their relays.
 
 ## Order
 
@@ -30,6 +40,4 @@ Decided with Eddie on 2026-12-10. This is a design note only; nothing here is bu
 
 ## Open decisions
 
-- Drop-off expiry (7 days proposed).
-- Group chats: size limit and how the chain merges messages from several people.
-- Whether private chats also work with other Nostr apps (NIP-17) or stay Wave-only.
+- How a group chain orders messages sent at the same moment by different members.

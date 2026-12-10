@@ -108,7 +108,7 @@ export function renderSettings(state: State): string {
 
     <div class="box">
       <h4>about</h4>
-      <div class="row"><span class="lbl">wave post</span><span class="mut">v1 · ui 0.1.0</span></div>
+      <div class="row"><span class="lbl">wave | post</span><span class="mut">v1 · ui 0.1.0</span></div>
       <div class="row"><span class="lbl">host</span><span class="mut">${escapeHtml(state.host.kind)}</span></div>
       <div class="row"><span class="lbl">minting</span><span class="mut">${state.host.chain.canMint ? "available" : "mint inside wave desktop"}</span></div>
       <div class="row"><span class="lbl">spec</span><span class="mut">SPEC.md</span></div>
