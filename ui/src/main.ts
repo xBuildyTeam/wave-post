@@ -88,6 +88,7 @@ function render(): void {
       : `<div class="empty">${emptyText(view)}</div>`;
   }
   const canCompose = listViews && !!selfPubkey(state);
+  const kept = keepFields();
   root.innerHTML = `
     <div class="win">
       <aside class="rail">${renderRail(state)}</aside>
@@ -103,8 +104,52 @@ function render(): void {
   const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
   if (ta) {
     ta.value = composer;
-    ta.focus();
-    ta.setSelectionRange(composer.length, composer.length);
+    if (!kept.focusId || kept.focusId === "composer-text") {
+      ta.focus();
+      ta.setSelectionRange(composer.length, composer.length);
+    }
+  }
+  restoreFields(kept);
+}
+
+/* The whole screen is re-rendered on every update (relay status, the 15 s watchdog, new posts).
+   Without this, whatever someone was typing in a dialog or field vanished on the next repaint. */
+type KeptFields = { values: Map<string, string | boolean>; focusId: string | null; sel: [number, number] | null };
+
+function keepFields(): KeptFields {
+  const values = new Map<string, string | boolean>();
+  root?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input[id], textarea[id], select[id]").forEach((el) => {
+    if (el.id === "composer-text") return;
+    values.set(el.id, el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? el.checked : el.value);
+  });
+  const active = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+  const focusId = active && root?.contains(active) && active.id ? active.id : null;
+  let sel: [number, number] | null = null;
+  try {
+    if (active && "selectionStart" in active && active.selectionStart !== null) sel = [active.selectionStart, active.selectionEnd ?? active.selectionStart];
+  } catch {
+    sel = null; // some input types (checkbox, number) don't support selection
+  }
+  return { values, focusId, sel };
+}
+
+function restoreFields(kept: KeptFields): void {
+  for (const [id, v] of kept.values) {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
+    if (!el) continue;
+    if (typeof v === "boolean" && el instanceof HTMLInputElement) el.checked = v;
+    else if (typeof v === "string") el.value = v;
+  }
+  if (kept.focusId && kept.focusId !== "composer-text") {
+    const el = document.getElementById(kept.focusId) as HTMLInputElement | HTMLTextAreaElement | null;
+    if (el) {
+      el.focus();
+      try {
+        if (kept.sel) el.setSelectionRange(kept.sel[0], kept.sel[1]);
+      } catch {
+        /* not a text field */
+      }
+    }
   }
 }
 

@@ -24,3 +24,10 @@ describe("wavey guide", () => {
     expect(/\b\d{1,3}(\.\d{1,3}){3}\b/.test(all)).toBe(false);
   });
 });
+
+import { relayLabel } from "../src/lib/relayLabel";
+describe("onion relay labels", () => {
+  it("shortens onion addresses", () => {
+    expect(relayLabel("ws://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion")).toBe("onion relay abcdef…");
+  });
+});

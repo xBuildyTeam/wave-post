@@ -28,6 +28,8 @@ export function relayLabel(url: string): string {
   if (!host || isIpLiteralHost(host)) return "custom relay";
   // URL strips userinfo from hostname already; be explicit about it anyway.
   if (host.includes("@")) return "custom relay";
+  // Onion addresses are 56 random characters; show a short, recognisable form.
+  if (host.endsWith(".onion")) return `onion relay ${host.slice(0, 6)}…`;
   const bare = host.replace(/^\[/, "").replace(/\]$/, "");
   const port = parsed.port && parsed.port !== "443" && parsed.port !== "80" ? `:${parsed.port}` : "";
   return `${bare}${port}`;

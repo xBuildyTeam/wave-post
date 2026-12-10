@@ -16,7 +16,7 @@ docs/               mockup, decisions
 .github/workflows/ci.yml   ui tests + ui build + `cargo tauri build --no-bundle` on ubuntu; uploads ui/dist and the linux binary
 ```
 
-The built UI (`ui/dist`: index.html + one JS + one CSS, relative paths) is what Wave desktop vendors. It must run from `file://` and inside a strict CSP: `default-src 'self'; connect-src wss: ws://127.0.0.1:*; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:`.
+The built UI (`ui/dist`: index.html + one JS + one CSS, relative paths) is what Wave desktop vendors. It must run from `file://` and inside a strict CSP: `default-src 'self'; connect-src wss: ws://*.onion ws://127.0.0.1:*; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:`.
 
 ## 2. Host interface (ui/src/host/types.ts)
 

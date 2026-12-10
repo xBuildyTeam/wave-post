@@ -199,3 +199,10 @@ kbd { font-family: inherit; color: var(--muted); }
 .wavey .wv-card p { margin: 6px 0 0; }
 .wavey .wv-topics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .wavey .wv-topic.on { color: var(--accent); }
+
+/* First-start screen, replaced by the first render. Inline in index.html so it shows before the script loads. */
+.splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: var(--bg); }
+.splash-name { color: var(--accent); font-weight: 700; font-size: 28px; letter-spacing: 0.02em; }
+.splash-name .pipe, .logo .pipe { color: var(--muted); font-weight: 400; }
+.splash-sub { color: var(--muted); font-size: 12px; animation: splash-pulse 1.4s ease-in-out infinite; }
+@keyframes splash-pulse { 50% { opacity: 0.35; } }
