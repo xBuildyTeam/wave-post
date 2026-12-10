@@ -259,7 +259,7 @@ impl NetState {
 pub fn open_main_window(app: &AppHandle, net: &NetState) -> tauri::Result<()> {
     let old: Vec<_> = app.webview_windows().into_values().collect();
     let mut builder = WebviewWindowBuilder::new(app, net.next_label(), WebviewUrl::App("index.html".into()))
-        .title("Wave Post")
+        .title("Wave | Post")
         .inner_size(1180.0, 780.0)
         .min_inner_size(720.0, 480.0);
     if let Some(proxy) = net.proxy_url() {

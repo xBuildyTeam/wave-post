@@ -123,7 +123,7 @@ async fn open_external(app: AppHandle, url: String) -> CmdResult<()> {
     let ok = app
         .dialog()
         .message(format!("Open this link in your browser?\n\n{}", parsed.as_str()))
-        .title("Wave Post")
+        .title("Wave | Post")
         .kind(MessageDialogKind::Info)
         .buttons(MessageDialogButtons::OkCancelCustom("Open".into(), "Cancel".into()))
         .blocking_show();
