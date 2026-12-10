@@ -1,0 +1,206 @@
+// HTML rendering. Everything is escaped; posts render as plain text with clickable links
+// that go through host.openExternal (SPEC 3). No remote images or previews anywhere.
+import type { Post, State } from "../state";
+import { authorName, isFollowing, selfPubkey } from "../state";
+import { relayLabel } from "../lib/relayLabel";
+import { escapeHtml, findLinks, relativeTime } from "../lib/text";
+import { npubOf } from "../lib/keys";
+
+/** Escape the text, then turn http(s) links into anchors that ask the host to open them. */
+export function contentHtml(text: string): string {
+  const links = findLinks(text);
+  if (links.length === 0) return escapeHtml(text);
+  let out = "";
+  let cursor = 0;
+  for (const link of links) {
+    out += escapeHtml(text.slice(cursor, link.start));
+    out += `<a data-action="open-link" data-url="${escapeHtml(link.url)}" title="open in browser">${escapeHtml(link.url)}</a>`;
+    cursor = link.end;
+  }
+  out += escapeHtml(text.slice(cursor));
+  return out;
+}
+
+const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
+  { view: "home", label: "home", keys: "g h" },
+  { view: "following", label: "following", keys: "g f" },
+  { view: "mentions", label: "mentions", keys: "g m" },
+  { view: "feeds", label: "feeds (rss)", keys: "g r" },
+  { view: "profile", label: "profile", keys: "g p" },
+  { view: "network", label: "network", keys: "g n" },
+  { view: "settings", label: "settings", keys: "," },
+];
+
+export function renderRail(state: State): string {
+  const me = selfPubkey(state);
+  const items = NAV.map((item) => {
+    const on = state.view === item.view ? " on" : "";
+    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label} <kbd>${item.keys}</kbd></button>`;
+  }).join("");
+  const everyone = state.settings.showEveryone
+    ? `<button class="nav-item${state.view === "everyone" ? " on" : ""}" data-action="view" data-view="everyone">everyone <kbd>g e</kbd></button>`
+    : "";
+  const name = me ? authorName(state, me) : "not signed in";
+  const npub = me ? npubOf(me) : "";
+  const route =
+    state.network.mode === "private"
+      ? `<b>● private route ${state.network.privateReady ? "on" : "off"}</b>`
+      : `<span class="warn">● direct, relays see you</span>`;
+  return `
+    <div class="logo">wave post<small>public notes, no servers</small></div>
+    <div class="nav">${items}</div>
+    <div class="nav">${everyone}</div>
+    <div class="me">
+      signed in as<br />
+      <span class="name">${escapeHtml(name)}</span><br />
+      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))}` : "no key yet"}<br />
+      ${route}
+    </div>`;
+}
+
+export function renderHead(state: State): string {
+  const titles: Record<State["view"], string> = {
+    home: "home",
+    following: "following",
+    mentions: "mentions",
+    everyone: "everyone",
+    feeds: "feeds (rss)",
+    profile: state.profilePubkey ? authorName(state, state.profilePubkey) : "profile",
+    network: "network",
+    settings: "settings",
+  };
+  const parts: string[] = [];
+  if (state.view === "home") {
+    parts.push(`following ${state.follows.size}`);
+    parts.push(`${state.settings.feeds.length} feeds`);
+  } else if (state.view === "everyone") {
+    parts.push("raw firehose, spam filtered locally");
+  } else if (state.view === "feeds") {
+    parts.push(`${state.settings.feeds.length} feeds`);
+  } else if (state.view === "profile" && state.profilePubkey) {
+    const profile = state.profiles.get(state.profilePubkey);
+    parts.push(isFollowing(state, state.profilePubkey) ? "following" : "not following");
+    if (profile?.waveBadge) parts.push("theta badge");
+  } else if (state.view === "network") {
+    parts.push(state.network.mode === "private" ? "private route" : "direct");
+  }
+  if (state.search) parts.push(`search “${state.search}”`);
+  if (state.loading) parts.push("loading…");
+  return `<b>${escapeHtml(titles[state.view])}</b><span>${escapeHtml(parts.join(" · "))}</span>`;
+}
+
+function badgeTags(state: State, post: Post): string {
+  const tags: string[] = [];
+  if (post.badge?.kind === "pin") {
+    tags.push(`<span class="tag chain" title="${escapeHtml(post.badge.ref)}">pinned on theta</span>`);
+  }
+  const profile = state.profiles.get(post.pubkey);
+  if (profile?.waveBadge) tags.push(`<span class="tag chain" title="${escapeHtml(profile.waveBadge)}">theta badge</span>`);
+  return tags.join("");
+}
+
+export function renderPost(state: State, post: Post, selected: boolean): string {
+  const name = authorName(state, post.pubkey);
+  const npub = npubOf(post.pubkey);
+  const replies = state.replies.get(post.id) ?? 0;
+  const unread = !state.read.has(post.id);
+  const pin = state.pins.get(post.id)?.[0];
+  const pinnedBy = pin ? `<span>pinned by ${escapeHtml(pin.ref)}</span>` : "";
+  return `
+    <article class="post${selected ? " sel" : ""}" data-action="select" data-id="${post.id}">
+      <div class="a">${escapeHtml(name)} <i>@${escapeHtml(npub.slice(5, 11))} · ${relativeTime(post.created_at)}</i>${badgeTags(state, post)}${unread ? ' <span class="mut">•</span>' : ""}</div>
+      <div class="x">${contentHtml(post.content)}</div>
+      <div class="f">
+        <span>reply <b>r</b></span>
+        <span>${replies} ${replies === 1 ? "reply" : "replies"}</span>
+        <span>mute <b>m</b></span>
+        <span>pow ${post.pow}</span>
+        ${pinnedBy}
+      </div>
+    </article>`;
+}
+
+export function renderRssList(state: State): string {
+  const feeds = [...state.feeds.values()];
+  if (feeds.length === 0) {
+    return `<div class="empty">no feeds yet. add an rss, atom or json feed in settings, or import an opml file.<br /><button class="btn small" data-action="modal" data-modal="feeds">add a feed</button></div>`;
+  }
+  const blocks = feeds.map((feed) => {
+    const items = feed.items
+      .slice(0, 30)
+      .map(
+        (item) => `
+        <article class="post">
+          <div class="a">${escapeHtml(feed.title)} <i>· feed${item.published ? ` · ${relativeTime(item.published)}` : ""}</i><span class="tag rss">rss</span></div>
+          <div class="x"><b>${escapeHtml(item.title || item.link)}</b>${item.summary ? `<br />${contentHtml(item.summary)}` : ""}</div>
+          <div class="f">
+            ${item.link ? `<button class="btn small ghost" data-action="rss-open" data-url="${escapeHtml(item.link)}">open <b>o</b></button>` : ""}
+            ${item.link ? `<button class="btn small ghost" data-action="rss-share" data-url="${escapeHtml(item.link)}" data-title="${escapeHtml(item.title)}">share <b>s</b></button>` : ""}
+          </div>
+        </article>`,
+      )
+      .join("");
+    const err = feed.error ? `<div class="err">${escapeHtml(feed.error)}</div>` : "";
+    return `
+      <div class="main-head" style="padding-left:0"><b>${escapeHtml(feed.title)}</b><span>${feed.fetchedAt ? `updated ${relativeTime(Math.floor(feed.fetchedAt / 1000))}` : "not loaded"}</span></div>
+      ${err}
+      ${items || '<div class="empty">no items yet</div>'}`;
+  });
+  return blocks.join("");
+}
+
+export function renderRight(state: State): string {
+  const status = state.network;
+  const routeLine =
+    status.mode === "private"
+      ? status.privateReady
+        ? `<span class="ok">on</span>`
+        : `<span class="warn">starting</span>`
+      : `<span class="bad">off</span>`;
+  const relays = state.settings.relays
+    .map((url) => {
+      const up = state.relayStatus.get(url);
+      const dot = up ? `<span class="ok">●</span>` : `<span class="bad">●</span>`;
+      return `<div class="row"><span class="lbl">${escapeHtml(relayLabel(url))}</span>${dot}</div>`;
+    })
+    .join("");
+  const upCount = state.settings.relays.filter((u) => state.relayStatus.get(u)).length;
+  const feeds = [...state.feeds.values()]
+    .map(
+      (f) =>
+        `<div class="row"><span class="lbl">${escapeHtml(f.title)}</span><span class="mut">${f.fetchedAt ? relativeTime(Math.floor(f.fetchedAt / 1000)) : "—"}</span></div>`,
+    )
+    .join("");
+  const hiddenCount = state.hidden.size;
+  return `
+    <div class="box">
+      <h4>network</h4>
+      <div class="row"><span>private route</span>${routeLine}</div>
+      <div class="row"><span class="mut">${escapeHtml(status.mode === "private" ? "relays see the route, not you" : "relays see your ip")}</span></div>
+    </div>
+    <div class="box">
+      <h4>relays · ${upCount} of ${state.settings.relays.length} up</h4>
+      ${relays || '<div class="row"><span class="mut">no relays</span></div>'}
+      <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="modal" data-modal="relays">+ add relay <b>a</b></button></div>
+    </div>
+    <div class="box">
+      <h4>feeds · rss</h4>
+      ${feeds || '<div class="row"><span class="mut">none yet</span></div>'}
+      <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="export-rss">your posts as rss</button></div>
+    </div>
+    ${hiddenCount > 0 ? `<div class="box"><h4>hidden</h4><div class="row"><span class="mut">${hiddenCount} by spam rules</span><button class="btn small ghost" data-action="why">why?</button></div></div>` : ""}`;
+}
+
+export function renderFooter(state: State): string {
+  const theme = state.settings.passphraseLock ? "locked" : "unlocked";
+  return `
+    <span><b>j/k</b> move</span>
+    <span><b>n</b> new post</span>
+    <span><b>r</b> reply</span>
+    <span><b>/</b> search</span>
+    <span><b>m</b> mute</span>
+    <span><b>?</b> help</span>
+    <span class="spacer"></span>
+    <span>key ${theme}</span>
+    <span>theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>`;
+}

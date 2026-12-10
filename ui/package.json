@@ -1,0 +1,25 @@
+{
+  "name": "wave-post-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Wave Post UI: a public text feed on Nostr. Shared by Wave desktop and the standalone app.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "nostr-tools": "^2.10.4"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.5"
+  }
+}
