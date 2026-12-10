@@ -1,0 +1,72 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#1a1b26;--bg2:#16161e;--panel:#1f2335;--fg:#c0caf5;--mut:#565f89;--dim:#a9b1d6;--acc:#7aa2f7;--grn:#9ece6a;--yel:#e0af68;--red:#f7768e;--cyn:#7dcfff;--mag:#bb9af7;--bd:#33467c}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1400px;height:880px;background:#0f0f17 radial-gradient(circle at 70% 30%,#24283b 0,#0f0f17 70%);font-family:"Noto Sans Mono","DejaVu Sans Mono",monospace;color:var(--fg);font-size:13px}
+.bar{height:26px;background:var(--bg);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px;color:var(--dim)}
+.ws span{padding:0 7px}.ws .on{color:var(--acc)}
+.win{position:absolute;top:36px;left:10px;right:10px;bottom:10px;border:2px solid var(--acc);background:var(--bg);display:grid;grid-template-columns:190px 1fr 330px}
+.side{border-right:1px solid var(--bd);padding:16px 0}
+.logo{padding:0 16px 16px;color:var(--acc);font-weight:700;font-size:15px}.logo small{color:var(--mut);font-weight:400;font-size:11px;display:block;margin-top:3px}
+.nav div{padding:7px 16px;color:var(--dim);display:flex;justify-content:space-between}
+.nav .on{background:var(--panel);color:var(--fg);border-left:2px solid var(--acc);padding-left:14px}
+.nav kbd{color:var(--mut);font-family:inherit}
+.me{position:absolute;bottom:40px;left:16px;width:160px;color:var(--mut);font-size:11px;line-height:1.6}.me b{color:var(--grn);font-weight:400}
+.main{padding:16px 20px;overflow:hidden}
+.h{display:flex;justify-content:space-between;color:var(--mut);margin-bottom:12px}.h b{color:var(--fg)}
+.compose{border:1px solid var(--bd);padding:12px;margin-bottom:14px}
+.compose .t{color:var(--mut);height:38px}
+.compose .r{display:flex;justify-content:space-between;align-items:center;color:var(--mut);font-size:12px}
+.btn{border:1px solid var(--acc);color:var(--acc);padding:4px 12px}
+.post{border-bottom:1px solid #292e42;padding:11px 0;line-height:1.55}
+.post .a{color:var(--cyn)}.post .a i{color:var(--mut);font-style:normal}
+.post .x{color:var(--dim);margin:3px 0}
+.post .f{color:var(--mut);font-size:11.5px}.post .f span{margin-right:16px}
+.tag{font-size:10.5px;padding:0 5px;margin-left:6px;border:1px solid}
+.rss{color:var(--yel)}.chain{color:var(--grn)}
+.sel{background:var(--panel);margin:0 -20px;padding:11px 20px;border-left:2px solid var(--mag)}
+.right{border-left:1px solid var(--bd);padding:16px}
+.box{border:1px solid var(--bd);padding:12px;margin-bottom:14px}
+.box h4{color:var(--acc);font-weight:400;margin-bottom:9px;font-size:12px;text-transform:lowercase}
+.row{display:flex;justify-content:space-between;padding:3px 0;color:var(--dim)}
+.ok{color:var(--grn)}.bad{color:var(--red)}.mut{color:var(--mut)}
+.foot{position:absolute;bottom:0;left:0;right:0;height:24px;border-top:1px solid var(--bd);background:var(--bg2);color:var(--mut);font-size:11px;display:flex;align-items:center;padding:0 14px;gap:22px}
+.foot b{color:var(--acc);font-weight:400}
+</style></head><body>
+<div class="bar"><div class="ws"><span class="on">1</span><span>2</span><span>3</span><span>4</span></div><div>Wed 22:14</div><div>wifi &nbsp; vol 60 &nbsp; bat 82%</div></div>
+<div class="win">
+ <div class="side">
+  <div class="logo">wave post<small>public notes, no servers</small></div>
+  <div class="nav">
+   <div class="on">home <kbd>g h</kbd></div><div>following <kbd>g f</kbd></div><div>mentions <kbd>g m</kbd></div><div>feeds (rss) <kbd>g r</kbd></div><div>profile <kbd>g p</kbd></div><div>network <kbd>g n</kbd></div><div>settings <kbd>,</kbd></div>
+  </div>
+  <div class="me">signed in as<br><span style="color:var(--fg)">eddie</span><br>npub1wv…7q3k<br><b>● private route on</b></div>
+ </div>
+ <div class="main">
+  <div class="h"><b>home</b><span>following 41 · 6 feeds</span></div>
+  <div class="compose"><div class="t">What's happening? Posts are public and can't be taken back.</div>
+   <div class="r"><span>0 / 280 &nbsp;·&nbsp; to 5 relays</span><span class="btn">post ⏎</span></div></div>
+  <div class="post sel"><div class="a">jess <i>@jess · 4m</i></div><div class="x">Cloudflare had a bad morning and my feed didn't even notice. Relays are a good idea.</div><div class="f"><span>reply r</span><span>repost s</span><span>3 replies</span></div></div>
+  <div class="post"><div class="a">Theta Network <i>· feed · 18m</i><span class="tag rss">rss</span></div><div class="x">EdgeCloud update: new GPU regions are live for on-demand inference.</div><div class="f"><span>open o</span><span>share s</span></div></div>
+  <div class="post"><div class="a">mika <i>@mika · 32m</i></div><div class="x">Running my own relay on a $5 box now. If you want a quiet one, add it in Network.</div><div class="f"><span>reply r</span><span>repost s</span><span>12 replies</span></div></div>
+  <div class="post"><div class="a">eddie <i>@eddie · 1h</i><span class="tag chain">pinned on theta</span></div><div class="x">Wave Post is a public feed that keeps working when the big clouds don't. Your key is your account.</div><div class="f"><span>reply r</span><span>repost s</span><span>8 replies</span></div></div>
+  <div class="post"><div class="a">Omarchy <i>· feed · 3h</i><span class="tag rss">rss</span></div><div class="x">New release notes are up.</div><div class="f"><span>open o</span><span>share s</span></div></div>
+ </div>
+ <div class="right">
+  <div class="box"><h4>network</h4>
+   <div class="row"><span>private route</span><span class="ok">on</span></div>
+   <div class="row"><span class="mut">relays see the route, not you</span><span></span></div></div>
+  <div class="box"><h4>relays · 5 of 6 up</h4>
+   <div class="row"><span>nos.lol</span><span class="ok">●</span></div>
+   <div class="row"><span>snort</span><span class="ok">●</span></div>
+   <div class="row"><span>offchain</span><span class="ok">●</span></div>
+   <div class="row"><span>bitcoiner</span><span class="ok">●</span></div>
+   <div class="row"><span>einundzwanzig</span><span class="ok">●</span></div>
+   <div class="row"><span>oxtr</span><span class="bad">●</span></div>
+   <div class="row" style="margin-top:6px"><span class="mut">+ add relay &nbsp; a</span></div></div>
+  <div class="box"><h4>feeds · rss</h4>
+   <div class="row"><span>Theta Network</span><span class="mut">18m</span></div>
+   <div class="row"><span>Omarchy</span><span class="mut">3h</span></div>
+   <div class="row"><span>your posts as rss</span><span style="color:var(--acc)">copy</span></div></div>
+ </div>
+ <div class="foot"><span><b>j/k</b> move</span><span><b>n</b> new post</span><span><b>r</b> reply</span><span><b>/</b> search</span><span><b>m</b> mute</span><span><b>?</b> help</span><span style="margin-left:auto">theme: tokyo night (follows omarchy)</span></div>
+</div></body></html>
