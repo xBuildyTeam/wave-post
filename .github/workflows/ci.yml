@@ -1,0 +1,37 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  build:
+    name: ui + linux app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build the UI
+        run: npm run build
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libsecret-1-dev libxdo-dev pkg-config build-essential
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Test (UI tests, then cargo check + cargo test)
+        run: npm test
+      - name: Build the Linux app
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with: { name: ui-dist, path: ui/dist }
+      - uses: actions/upload-artifact@v4
+        with: { name: wave-post-linux, path: src-tauri/target/release/wave-post }

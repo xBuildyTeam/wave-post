@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Wave Post's own commands and nothing else. Dialogs and links are opened from Rust after checks.",
+  "windows": ["*"],
+  "permissions": [
+    "core:default",
+    "allow-secrets-get",
+    "allow-secrets-set",
+    "allow-store-get",
+    "allow-store-set",
+    "allow-network-status",
+    "allow-network-set-mode",
+    "allow-network-start-private",
+    "allow-fetch-text",
+    "allow-save-file",
+    "allow-open-external",
+    "allow-theme-get",
+    "allow-chain-read-card"
+  ]
+}

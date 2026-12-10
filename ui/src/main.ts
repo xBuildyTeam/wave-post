@@ -655,6 +655,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       state.network = status;
       setStatus(ok ? "private route started" : "no tor or arti found on this computer");
       render();
+      if (ok) void connectAndLoad();
       return;
     }
 

@@ -1,0 +1,37 @@
+[package]
+name = "wave-post"
+version = "0.1.0"
+description = "Wave Post: a public text feed on Nostr that keeps working when the big clouds go down."
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+url = "2"
+hex = "0.4"
+sha3 = "0.10"
+tokio = { version = "1", features = ["net", "time", "rt", "sync"] }
+# rustls only (no OpenSSL), socks for the private route (socks5h = remote DNS).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks", "json"] }
+# Secret Service over zbus (pure Rust, no libdbus link). Entries are stored under service "io.oswave.post".
+keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
+
+[features]
+# `cargo build --release` must embed ui/dist instead of looking for a dev server.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

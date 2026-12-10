@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 
 if (!existsSync("src-tauri/Cargo.toml")) { console.log("rust-check: no src-tauri yet, skipped"); process.exit(0); }
 if (spawnSync("cargo", ["--version"]).status !== 0) { console.log("rust-check: cargo not installed, skipped"); process.exit(0); }
+// Tauri needs the icon PNGs at compile time; create any that are missing (no-op when committed).
+const icons = spawnSync("node", ["scripts/make-icons.mjs"], { stdio: "inherit" });
+if (icons.status !== 0) process.exit(icons.status ?? 1);
 if (!existsSync("ui/dist/index.html")) {
   const b = spawnSync("npm", ["--prefix", "ui", "run", "build"], { stdio: "inherit" });
   if (b.status !== 0) process.exit(b.status ?? 1);
