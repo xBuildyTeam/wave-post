@@ -46,7 +46,10 @@ let composer = "";
 let busy = false;
 let root: HTMLElement;
 
+/** Wave desktop's preload exposes window.wavePost (SPEC sec 2); Tauri and the dev web host otherwise. */
 function mountHost(): Host {
+  const desktop = (window as unknown as { wavePost?: Host }).wavePost;
+  if (desktop && desktop.kind === "wave-desktop") return desktop;
   return isTauri() ? createTauriHost() : createWebHost();
 }
 
