@@ -73,9 +73,10 @@ fn store_set(app: AppHandle, key: String, value: Value) -> CmdResult<()> {
 
 // ---- network --------------------------------------------------------------------------------
 
+// Async so the end-to-end route check (up to ~10 s while Tor bootstraps) never blocks the UI thread.
 #[tauri::command]
-fn network_status(net: State<'_, NetState>) -> NetworkStatus {
-    net.status()
+async fn network_status(net: State<'_, NetState>) -> CmdResult<NetworkStatus> {
+    Ok(net.status())
 }
 
 #[tauri::command]

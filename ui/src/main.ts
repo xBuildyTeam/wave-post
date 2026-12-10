@@ -794,7 +794,32 @@ async function refreshFeeds(): Promise<void> {
   if (state.view === "feeds") render();
 }
 
+/* ---------- relay watchdog ----------
+   Tor/arti can take a minute to bootstrap on first run, and relays drop. Every 15 s: refresh the
+   route status, and if the route is usable but no relay is connected, connect and load again. */
+let watchdogTimer: number | null = null;
+let watchdogBusy = false;
+function startRelayWatchdog(): void {
+  if (watchdogTimer !== null) return;
+  watchdogTimer = window.setInterval(async () => {
+    if (watchdogBusy || !state.settings.consent || state.locked) return;
+    watchdogBusy = true;
+    try {
+      const before = state.network.privateReady;
+      state.network = await state.host.network.status().catch(() => state.network);
+      relayStatusRefresh();
+      const anyUp = [...state.relayStatus.values()].some(Boolean);
+      const usable = state.network.mode === "direct" || state.network.privateReady;
+      if (usable && (!anyUp || !before)) await connectAndLoad();
+      else render();
+    } finally {
+      watchdogBusy = false;
+    }
+  }, 15_000);
+}
+
 function startFeedTimer(): void {
+  startRelayWatchdog();
   if (rssTimer !== null) return;
   rssTimer = window.setInterval(() => {
     if (state.view === "feeds") void refreshFeeds();

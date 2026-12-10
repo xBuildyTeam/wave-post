@@ -62,6 +62,9 @@ struct Inner {
     port: u16,
     source: Source,
     arti: Option<Child>,
+    /// Last end-to-end check through the route (time, port, worked). arti and Tor open their
+    /// SOCKS port before they have built a circuit, so an open port alone isn't "ready".
+    checked: Option<(Instant, u16, bool)>,
 }
 
 pub struct NetState {
@@ -72,6 +75,28 @@ pub struct NetState {
 fn port_open(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// Asks the SOCKS proxy to open a connection to a public relay. Succeeds only once arti/Tor has
+/// actually bootstrapped. Uses a domain name (remote DNS), so nothing is resolved locally.
+fn socks_reaches(port: u16) -> bool {
+    use std::io::{Read, Write};
+    const HOST: &[u8] = b"nos.lol";
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    let mut buf = [0u8; 10];
+    if s.write_all(&[5, 1, 0]).is_err() || s.read_exact(&mut buf[..2]).is_err() || buf[..2] != [5, 0] {
+        return false;
+    }
+    let mut req = vec![5, 1, 0, 3, HOST.len() as u8];
+    req.extend_from_slice(HOST);
+    req.extend_from_slice(&443u16.to_be_bytes());
+    if s.write_all(&req).is_err() || s.read_exact(&mut buf[..2]).is_err() {
+        return false;
+    }
+    buf[0] == 5 && buf[1] == 0
 }
 
 fn free_port() -> u16 {
@@ -97,7 +122,7 @@ pub fn detail_for(mode: Mode, ready: bool, source: Source) -> String {
         (Mode::Direct, _, _) => "direct connection: relays can see your IP".into(),
         (Mode::Private, true, Source::Arti) => "private route on (arti): relays see the route, not you".into(),
         (Mode::Private, true, _) => "private route on (tor): relays see the route, not you".into(),
-        (Mode::Private, false, Source::Arti) => "private route starting (arti)…".into(),
+        (Mode::Private, false, Source::Arti) => "private route starting (arti). the first start can take a minute".into(),
         (Mode::Private, false, _) => "private route is off: install arti or start tor, or connect directly".into(),
     }
 }
@@ -107,7 +132,7 @@ impl NetState {
     /// the window proxy points at arti's port right away and works as soon as arti is up.
     pub fn load(app: &AppHandle) -> NetState {
         let mode = store::get(app, MODE_KEY).ok().flatten().and_then(|v| v.as_str().map(Mode::parse)).unwrap_or(Mode::Private);
-        let mut inner = Inner { mode, port: 0, source: Source::None, arti: None };
+        let mut inner = Inner { mode, port: 0, source: Source::None, arti: None, checked: None };
         if mode == Mode::Private {
             Self::find_route(&mut inner);
         }
@@ -131,9 +156,24 @@ impl NetState {
     }
 
     pub fn status(&self) -> NetworkStatus {
-        let inner = self.inner.lock().unwrap();
-        let ready = inner.mode == Mode::Private && inner.source != Source::None && port_open(inner.port);
-        NetworkStatus { mode: inner.mode.as_str(), private_ready: ready, detail: detail_for(inner.mode, ready, inner.source) }
+        let (mode, port, source, cached) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.mode, inner.port, inner.source, inner.checked)
+        };
+        let ready = if mode != Mode::Private || source == Source::None || !port_open(port) {
+            false
+        } else {
+            match cached {
+                // A working route stays trusted for 60 s; a failed one is retried after 10 s.
+                Some((at, p, ok)) if p == port && at.elapsed() < Duration::from_secs(if ok { 60 } else { 10 }) => ok,
+                _ => {
+                    let ok = socks_reaches(port);
+                    self.inner.lock().unwrap().checked = Some((Instant::now(), port, ok));
+                    ok
+                }
+            }
+        };
+        NetworkStatus { mode: mode.as_str(), private_ready: ready, detail: detail_for(mode, ready, source) }
     }
 
     pub fn route(&self) -> Route {
@@ -171,7 +211,7 @@ impl NetState {
             if inner.mode != Mode::Private {
                 return Ok(false);
             }
-            if inner.source != Source::None && port_open(inner.port) {
+            if inner.source != Source::None && matches!(inner.checked, Some((_, p, true)) if p == inner.port) {
                 return Ok(false);
             }
             if let Some(p) = TOR_PORTS.iter().copied().find(|p| port_open(*p)) {
@@ -194,10 +234,11 @@ impl NetState {
         }
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(60) {
-            if port_open(port) {
+            if port_open(port) && tokio::task::spawn_blocking(move || socks_reaches(port)).await.unwrap_or(false) {
+                self.inner.lock().unwrap().checked = Some((Instant::now(), port, true));
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
         }
         Ok(false)
     }
@@ -255,6 +296,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn closed_port_is_not_a_route() {
+        let port = free_port();
+        assert!(!socks_reaches(port));
     }
 
     #[test]
