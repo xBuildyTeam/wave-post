@@ -1,0 +1,12 @@
+{
+  "name": "wave-post",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Wave Post: a public text feed on Nostr that keeps working when the big clouds go down.",
+  "scripts": {
+    "postinstall": "npm --prefix ui ci --no-audit --no-fund",
+    "typecheck": "npm --prefix ui run typecheck",
+    "build": "npm --prefix ui run build",
+    "test": "npm --prefix ui test && node scripts/rust-check.mjs"
+  }
+}
