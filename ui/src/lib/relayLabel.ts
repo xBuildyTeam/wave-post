@@ -49,6 +49,8 @@ export function normalizeRelayUrl(input: string): string | null {
   } catch {
     return null;
   }
+  if (url.protocol === "https:") url.protocol = "wss:";
+  else if (url.protocol === "http:") url.protocol = "ws:";
   if (url.protocol !== "wss:" && url.protocol !== "ws:") return null;
   if (!url.hostname) return null;
   // Keep the relay URL canonical: no trailing slash on an empty path.

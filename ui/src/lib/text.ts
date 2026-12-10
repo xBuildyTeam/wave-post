@@ -70,7 +70,11 @@ export function isOnlyLinks(text: string): boolean {
 
 /** Normalised text for the duplicate-text heuristic. */
 export function normalizeText(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
+  return text
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function escapeHtml(s: string): string {

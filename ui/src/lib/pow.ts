@@ -11,7 +11,7 @@ export function leadingZeroBits(hex: string): number {
   let bits = 0;
   for (const ch of hex) {
     const v = parseInt(ch, 16);
-    if (Number.isNaN(v)) throw new Error(`not hex: ${hex}`);
+    if (Number.isNaN(v)) return 0;
     if (v === 0) {
       bits += 4;
       continue;
@@ -65,7 +65,8 @@ export function mineSync(
   opts: { signal?: AbortSignal } = {},
   pubkey = "",
 ): EventTemplate | null {
-  const mined = minePow({ ...template, pubkey, tags: withNonceTag(template.tags, 0, difficulty) }, difficulty, {
+  // minePow writes exactly one nonce tag; pre-adding one would leave a duplicate.
+  const mined = minePow({ ...template, pubkey, tags: template.tags.filter((t) => t[0] !== "nonce") }, difficulty, {
     keepCreatedAt: true,
   });
   if (opts.signal?.aborted) return null;

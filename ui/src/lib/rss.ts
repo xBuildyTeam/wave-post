@@ -69,14 +69,14 @@ function fromJsonFeed(body: string): ParsedFeed {
   return { title: plainText(data.title ?? "feed"), items };
 }
 
-/** Parse any supported feed. Throws when the document is not a feed. */
+/** Parse any supported feed. Junk comes back as an empty feed, never an exception. */
 export function parseFeed(body: string, contentType = ""): ParsedFeed {
   const trimmed = body.replace(/^\uFEFF/, "").trimStart();
   if (contentType.includes("json") || trimmed.startsWith("{")) return fromJsonFeed(trimmed);
 
   const doc = new DOMParser().parseFromString(trimmed, "application/xml");
   const error = doc.getElementsByTagName("parsererror")[0];
-  if (error) throw new Error("feed is not valid XML");
+  if (error) return { title: "", items: [] };
 
   const root = doc.documentElement;
   const tag = root.tagName.toLowerCase();
@@ -103,9 +103,11 @@ export function parseFeed(body: string, contentType = ""): ParsedFeed {
 
   // RSS 2.0 and RSS 1.0 / RDF
   const channel = first(root, ["channel"]) ?? root;
-  const itemEls = Array.from(channel.getElementsByTagName("item")).slice(0, MAX_ITEMS);
-  if (itemEls.length === 0 && tag !== "rss" && tag !== "rdf") {
-    throw new Error("not an RSS, Atom or JSON feed");
+  // RSS 1.0 / RDF keeps its <item> elements beside <channel>, not inside it.
+  const scope = tag.endsWith("rdf") ? root : channel;
+  const itemEls = Array.from(scope.getElementsByTagName("item")).slice(0, MAX_ITEMS);
+  if (itemEls.length === 0 && tag !== "rss" && !tag.endsWith("rdf")) {
+    return { title: "", items: [] };
   }
   const items = itemEls.map((item, i) => {
     const link = textOf(first(item, ["link"])) || item.getElementsByTagName("link")[0]?.getAttribute("href") || "";

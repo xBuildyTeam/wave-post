@@ -1,5 +1,5 @@
 // Event helpers: every incoming event is signature-checked before it is shown (SPEC 3).
-import { verifyEvent } from "nostr-tools/pure";
+import { getEventHash, verifyEvent } from "nostr-tools/pure";
 import type { NostrEvent } from "../host/types";
 import { NOSTR_KINDS } from "../config";
 
@@ -11,6 +11,9 @@ export function isVerifiedEvent(ev: unknown): ev is NostrEvent {
   if (typeof e.kind !== "number" || typeof e.created_at !== "number" || typeof e.content !== "string") return false;
   if (!Array.isArray(e.tags)) return false;
   try {
+    // nostr-tools caches verified ids, so a tampered body that keeps the old id would
+    // otherwise pass. Recompute the id first, then check the signature.
+    if (getEventHash(e as NostrEvent) !== e.id) return false;
     return verifyEvent(e as NostrEvent);
   } catch {
     return false;
