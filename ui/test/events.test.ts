@@ -58,7 +58,7 @@ describe("feeds and lists", () => {
     ingestEvent(state, sign(friend.secret, { content: "from a friend" }));
     ingestEvent(state, sign(stranger.secret, { content: "from a stranger" }));
     recompute(state);
-    state.view = "home";
+    state.view = "foryou";
     const posts = visiblePosts(state);
     expect(posts.map((p) => p.content)).toEqual(["from a friend"]);
     state.view = "following";

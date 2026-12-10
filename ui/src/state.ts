@@ -16,11 +16,13 @@ import {
 } from "./lib/events";
 import { difficultyOf } from "./lib/pow";
 import { filterPosts, type SpamContext } from "./lib/spam";
+import { rankForYou, isLike } from "./lib/foryou";
+import { WAVE_NEWS_PUBKEY } from "./config";
 import { homeFeed, followingFeed, mentionFeed, authorFeed, sortByNewest, buildWebOfTrust } from "./lib/wot";
 import type { VerifiedBadge } from "./lib/badge";
 import type { FeedItem } from "./lib/rss";
 
-export type View = "home" | "following" | "mentions" | "everyone" | "feeds" | "profile" | "network" | "settings" | "wavey";
+export type View = "global" | "foryou" | "following" | "thread" | "mentions" | "feeds" | "profile" | "network" | "settings" | "wavey";
 
 export interface Post extends NostrEvent {
   pow: number;
@@ -54,6 +56,14 @@ export interface State {
   blocked: Set<string>;
   pins: Map<string, PinAnnouncement[]>;
   replies: Map<string, number>;
+  /** Likes per post: post id -> pubkeys that liked it. */
+  likes: Map<string, Set<string>>;
+  /** Every like seen: reaction id -> what it liked, who, when. */
+  reactions: Map<string, { post: string; author: string; pubkey: string; at: number }>;
+  /** Thread view: the post it is opened on. */
+  thread: string | null;
+  /** "why am I seeing this" for For You posts. */
+  why: Map<string, string>;
   relayStatus: Map<string, boolean>;
   waveyChat: Array<{ role: "user" | "assistant"; content: string; from?: string }>;
   /** Wavey's minted knowledge cards, read from Theta (null until loaded). */
@@ -93,6 +103,10 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     blocked: new Set(),
     pins: new Map(),
     replies: new Map(),
+    likes: new Map(),
+    reactions: new Map(),
+    thread: null,
+    why: new Map(),
     relayStatus: new Map(settings.relays.map((r) => [r, false] as [string, boolean])),
     waveyChat: [],
     waveyCards: null,
@@ -102,7 +116,7 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     feeds: new Map(settings.feeds.map((f) => [f.url, { url: f.url, title: f.title, items: [], fetchedAt: 0 }])),
     read: new Set(),
     hidden: new Map(),
-    view: "home",
+    view: "foryou",
     profilePubkey: null,
     selected: null,
     search: "",
@@ -154,6 +168,32 @@ export function ingestEvent(state: State, raw: unknown): boolean {
       state.muteEvents.set(ev.pubkey, ev);
       if (ev.pubkey === me) state.muted = new Set([...state.settings.muted, ...muteListOf(ev)]);
       return true;
+    }
+    case NOSTR_KINDS.reaction: {
+      if (state.reactions.has(ev.id) || !isLike(ev.content)) return false;
+      const es = ev.tags.filter((t) => t[0] === "e" && typeof t[1] === "string");
+      const target = es[es.length - 1]?.[1];
+      if (!target) return false;
+      const ps = ev.tags.filter((t) => t[0] === "p" && typeof t[1] === "string");
+      state.reactions.set(ev.id, { post: target, author: ps[ps.length - 1]?.[1] ?? "", pubkey: ev.pubkey, at: ev.created_at });
+      const set = state.likes.get(target) ?? new Set<string>();
+      set.add(ev.pubkey);
+      state.likes.set(target, set);
+      return true;
+    }
+    case NOSTR_KINDS.delete: {
+      // Unlike: a delete request from the same person for their own reaction.
+      let changed = false;
+      for (const t of ev.tags) {
+        if (t[0] !== "e") continue;
+        const r = state.reactions.get(t[1]);
+        if (!r || r.pubkey !== ev.pubkey) continue;
+        state.reactions.delete(t[1]);
+        const still = [...state.reactions.values()].some((x) => x.post === r.post && x.pubkey === r.pubkey);
+        if (!still) state.likes.get(r.post)?.delete(r.pubkey);
+        changed = true;
+      }
+      return changed;
     }
     case NOSTR_KINDS.label: {
       const pin = pinAnnouncementsOf(ev);
@@ -214,13 +254,23 @@ export function viewPosts(state: State): Post[] {
   };
   const all = [...state.posts.values()];
   switch (state.view) {
-    case "home":
-      return sortByNewest(homeFeed(all, ctx));
+    case "foryou": {
+      const liked = myLikedPosts(state);
+      const ranked = rankForYou({
+        candidates: homeFeed(all, ctx).filter((p) => !p.isReply && p.pubkey !== me),
+        liked,
+        likes: state.likes,
+        follows: state.follows,
+        newsPubkey: WAVE_NEWS_PUBKEY || undefined,
+      });
+      state.why = new Map(ranked.map((r) => [r.post.id, r.why] as [string, string]));
+      return ranked.map((r) => r.post);
+    }
     case "following":
       return sortByNewest(followingFeed(all, ctx));
     case "mentions":
       return sortByNewest(mentionFeed(all, me));
-    case "everyone":
+    case "global":
       return sortByNewest(all.filter((p) => !state.muted.has(p.pubkey) && !state.blocked.has(p.pubkey)));
     case "profile":
       return sortByNewest(authorFeed(all, state.profilePubkey ?? me ?? ""));
@@ -240,7 +290,7 @@ export function visiblePosts(state: State): Post[] {
         (state.profiles.get(p.pubkey)?.name ?? "").toLowerCase().includes(q),
     );
   }
-  const everyone = state.view === "everyone";
+  const everyone = state.view === "global";
   const { visible, hidden } = filterPosts(posts, spamContext(state, everyone, posts));
   state.hidden = new Map(hidden.map((h) => [h.post.id, h.reasons] as [string, string[]]));
   return visible;
@@ -278,4 +328,64 @@ export function setFeed(state: State, url: string, update: Partial<FeedState>): 
 export function markRead(state: State, id: string): void {
   state.read.add(id);
   void state.host.store.set("read", [...state.read].slice(-2000));
+}
+
+/** My like (reaction id) on a post, if any. */
+export function myLikeOf(state: State, postId: string): string | null {
+  const me = selfPubkey(state);
+  if (!me) return null;
+  for (const [id, r] of state.reactions) if (r.post === postId && r.pubkey === me) return id;
+  return null;
+}
+
+/** Posts I liked or replied to since the last "reset my feed", newest first: For You's signals. */
+export function myLikedPosts(state: State): Post[] {
+  const me = selfPubkey(state);
+  if (!me) return [];
+  const since = state.settings.forYouSince ?? 0;
+  const out: Array<{ p: Post; at: number }> = [];
+  for (const r of state.reactions.values()) {
+    if (r.pubkey !== me || r.at < since) continue;
+    const p = state.posts.get(r.post);
+    if (p) out.push({ p, at: r.at });
+  }
+  for (const p of state.posts.values()) {
+    if (p.pubkey !== me || !p.replyTo || p.created_at < since) continue;
+    const parent = state.posts.get(p.replyTo);
+    if (parent) out.push({ p: parent, at: p.created_at });
+  }
+  return out.sort((a, b) => b.at - a.at).map((x) => x.p);
+}
+
+/** The thread around a post: its ancestors (oldest first) and replies as a tree. */
+export function threadOf(state: State, id: string): { ancestors: Post[]; focus: Post | null; replies: Array<{ post: Post; depth: number }> } {
+  const focus = state.posts.get(id) ?? null;
+  const ancestors: Post[] = [];
+  let cur = focus?.replyTo ?? null;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur) && ancestors.length < 30) {
+    seen.add(cur);
+    const p = state.posts.get(cur);
+    if (!p) break;
+    ancestors.unshift(p);
+    cur = p.replyTo ?? null;
+  }
+  const children = new Map<string, Post[]>();
+  for (const p of state.posts.values()) {
+    if (!p.replyTo || state.muted.has(p.pubkey) || state.blocked.has(p.pubkey)) continue;
+    const list = children.get(p.replyTo) ?? [];
+    list.push(p);
+    children.set(p.replyTo, list);
+  }
+  const replies: Array<{ post: Post; depth: number }> = [];
+  const walk = (pid: string, depth: number) => {
+    const kids = (children.get(pid) ?? []).sort((a, b) => a.created_at - b.created_at);
+    for (const k of kids) {
+      if (replies.length >= 300) return;
+      replies.push({ post: k, depth });
+      walk(k.id, depth + 1);
+    }
+  };
+  if (focus) walk(focus.id, 1);
+  return { ancestors, focus, replies };
 }

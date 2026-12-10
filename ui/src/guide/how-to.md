@@ -24,7 +24,10 @@ You can keep several accounts on one computer, for example your own and a news o
 Open profile (g p) and choose edit profile to set your name and bio. Saving publishes your profile to the relays, so it takes effect everywhere on Nostr.
 
 ## The feeds
-Home shows the people you follow plus the people they follow, which keeps spam out. Following shows only people you follow. Mentions shows replies and mentions of you. Everyone is the raw firehose and is off by default; turn it on in Settings. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
+Global is every public post the relays send, with spam filtered on your computer (g g). For You ranks posts from the people you follow, the people they follow and Wave News by what you like: authors you've liked or replied to, topics in posts you liked, and likes from people you follow, with newer posts first (g h). Each post shows why it's there. The ranking runs only on your computer; reset it in Settings with reset my feed. Following shows only people you follow, newest first (g f). Mentions shows replies and mentions of you. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
+
+## Likes and threads
+Click 👍 under a post (or select it and press l) to like it; click again to take the like back. Likes are public Nostr reactions, so other Nostr apps count them too, and counts can differ slightly between relays. Click 💬 (or press Enter) to open the thread: the posts above it, the post, then replies indented underneath. Reply to any post or reply with reply (or r). Press Esc or ← back to return.
 
 ## Blocking spam
 Press m on a post to mute its author. Reporting a post as spam also mutes it. Wave | Post subscribes to shared block lists you can turn off in Settings, hides posts without enough proof of work from people outside your network, and filters repeated text and link floods.

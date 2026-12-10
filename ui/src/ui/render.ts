@@ -2,7 +2,7 @@
 // that go through host.openExternal (SPEC 3). No remote images or previews anywhere.
 import { WAVE_NEWS_PUBKEY } from "../config";
 import type { Post, State } from "../state";
-import { authorName, isFollowing, selfPubkey } from "../state";
+import { authorName, isFollowing, selfPubkey, myLikeOf, threadOf } from "../state";
 import { relayLabel } from "../lib/relayLabel";
 import { escapeHtml, findLinks, relativeTime } from "../lib/text";
 import { npubOf } from "../lib/keys";
@@ -23,7 +23,8 @@ export function contentHtml(text: string): string {
 }
 
 const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
-  { view: "home", label: "home", keys: "g h" },
+  { view: "global", label: "global", keys: "g g" },
+  { view: "foryou", label: "for you", keys: "g h" },
   { view: "following", label: "following", keys: "g f" },
   { view: "mentions", label: "mentions", keys: "g m" },
   { view: "feeds", label: "feeds (rss)", keys: "g r" },
@@ -39,9 +40,6 @@ export function renderRail(state: State): string {
     const on = state.view === item.view ? " on" : "";
     return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label} <kbd>${item.keys}</kbd></button>`;
   }).join("");
-  const everyone = state.settings.showEveryone
-    ? `<button class="nav-item${state.view === "everyone" ? " on" : ""}" data-action="view" data-view="everyone">everyone <kbd>g e</kbd></button>`
-    : "";
   const name = me ? authorName(state, me) : "not signed in";
   const npub = me ? npubOf(me) : "";
   const route =
@@ -51,7 +49,6 @@ export function renderRail(state: State): string {
   return `
     <div class="logo">wave <span class="pipe">|</span> post<small>public notes, no servers</small></div>
     <div class="nav">${items}</div>
-    <div class="nav">${everyone}</div>
     <div class="me">
       signed in as<br />
       <span class="name">${escapeHtml(name)}</span><br />
@@ -62,10 +59,11 @@ export function renderRail(state: State): string {
 
 export function renderHead(state: State): string {
   const titles: Record<State["view"], string> = {
-    home: "home",
+    global: "global",
+    foryou: "for you",
     following: "following",
+    thread: "thread",
     mentions: "mentions",
-    everyone: "everyone",
     feeds: "feeds (rss)",
     profile: state.profilePubkey ? authorName(state, state.profilePubkey) : "profile",
     network: "network",
@@ -73,11 +71,14 @@ export function renderHead(state: State): string {
     wavey: "wavey",
   };
   const parts: string[] = [];
-  if (state.view === "home") {
-    parts.push(`following ${state.follows.size}`);
-    parts.push(`${state.settings.feeds.length} feeds`);
-  } else if (state.view === "everyone") {
-    parts.push("raw firehose, spam filtered locally");
+  if (state.view === "foryou") {
+    parts.push("ranked on this computer from what you like");
+  } else if (state.view === "following") {
+    parts.push(`${state.follows.size} people, newest first`);
+  } else if (state.view === "global") {
+    parts.push("every public post, spam filtered locally");
+  } else if (state.view === "thread") {
+    parts.push("esc to go back");
   } else if (state.view === "feeds") {
     parts.push(`${state.settings.feeds.length} feeds`);
   } else if (state.view === "profile" && state.profilePubkey) {
@@ -102,20 +103,27 @@ function badgeTags(state: State, post: Post): string {
   return tags.join("");
 }
 
-export function renderPost(state: State, post: Post, selected: boolean): string {
+export function renderPost(state: State, post: Post, selected: boolean, depth = 0): string {
   const name = authorName(state, post.pubkey);
   const npub = npubOf(post.pubkey);
   const replies = state.replies.get(post.id) ?? 0;
   const unread = !state.read.has(post.id);
   const pin = state.pins.get(post.id)?.[0];
   const pinnedBy = pin ? `<span>pinned by ${escapeHtml(pin.ref)}</span>` : "";
+  const likes = state.likes.get(post.id)?.size ?? 0;
+  const liked = !!myLikeOf(state, post.id);
+  const why = state.view === "foryou" ? state.why.get(post.id) : undefined;
+  const parent = post.replyTo && state.view !== "thread" ? state.posts.get(post.replyTo) : undefined;
   return `
-    <article class="post${selected ? " sel" : ""}" data-action="select" data-id="${post.id}">
+    <article class="post${selected ? " sel" : ""}${depth ? " reply-d" : ""}" data-action="select" data-id="${post.id}"${depth ? ` style="margin-left:${Math.min(depth, 5) * 18}px"` : ""}>
+      ${why ? `<div class="why mut">${escapeHtml(why)}</div>` : ""}
+      ${post.replyTo && state.view !== "thread" ? `<div class="why mut">replying to ${escapeHtml(parent ? authorName(state, parent.pubkey) : "a post")}</div>` : ""}
       <div class="a">${escapeHtml(name)}${WAVE_NEWS_PUBKEY && post.pubkey === WAVE_NEWS_PUBKEY ? ' <span class="tag news">wave news</span>' : ""} <i>@${escapeHtml(npub.slice(5, 11))} · ${relativeTime(post.created_at)}</i>${badgeTags(state, post)}${unread ? ' <span class="mut">•</span>' : ""}</div>
       <div class="x">${contentHtml(post.content)}</div>
       <div class="f">
-        <span>reply <b>r</b></span>
-        <span>${replies} ${replies === 1 ? "reply" : "replies"}</span>
+        <button class="act${liked ? " on" : ""}" data-action="like" data-id="${post.id}" title="like (l)">👍 ${likes || ""}</button>
+        <button class="act" data-action="thread" data-id="${post.id}" title="open thread (enter)">💬 ${replies || ""}</button>
+        <button class="act" data-action="reply-to" data-id="${post.id}" title="reply (r)">reply</button>
         <span>mute <b>m</b></span>
         <span>pow ${post.pow}</span>
         ${pinnedBy}
@@ -206,4 +214,17 @@ export function renderFooter(state: State): string {
     <span class="spacer"></span>
     <span>key ${theme}</span>
     <span>theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>`;
+}
+
+export function renderThread(state: State): string {
+  const id = state.thread;
+  if (!id) return '<div class="empty">no thread open</div>';
+  const t = threadOf(state, id);
+  if (!t.focus) return '<div class="empty">loading the thread…</div>';
+  const up = t.ancestors.map((p) => renderPost(state, p, p.id === state.selected)).join("");
+  const focus = `<div class="thread-focus">${renderPost(state, t.focus, t.focus.id === state.selected)}</div>`;
+  const down = t.replies.map((r) => renderPost(state, r.post, r.post.id === state.selected, r.depth)).join("");
+  return `
+    <div class="thread-bar"><button class="btn small ghost" data-action="thread-back">← back</button> <span class="mut">${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}</span></div>
+    ${up}${focus}${down || '<div class="empty">no replies yet. press r to reply.</div>'}`;
 }

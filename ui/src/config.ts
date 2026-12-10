@@ -5,7 +5,7 @@
 export const WAVE_RELAY = "ws://tynnb5ggzntib5pspnvz4bbyyy5gcdrfu6ppndksbhysiv3ityanvuad.onion";
 
 /** The Wave News account (hex pubkey). Its posts show in everyone's home feed, marked "wave news". Empty until set. */
-export const WAVE_NEWS_PUBKEY = "";
+export const WAVE_NEWS_PUBKEY = "672a30f68cca493ba9999bbfc5694518377218da30f8dec56d950a1774a8c118";
 
 /** Default relays. Not behind Cloudflare as of 2026-12-09 (SPEC 7). */
 export const DEFAULT_RELAYS = [
@@ -58,6 +58,7 @@ export const NOSTR_KINDS = {
   post: 1,
   follows: 3,
   delete: 5,
+  reaction: 7,
   mute: 10000,
   report: 1984,
   label: 1985,
@@ -77,6 +78,8 @@ export interface Settings {
   mode: "private" | "direct";
   minDifficulty: number;
   showEveryone: boolean;
+  /** For You ignores your likes from before this time (reset my feed). */
+  forYouSince?: number;
   passphraseLock: boolean;
   blocklists: string[];
   feeds: RssFeedConfig[];

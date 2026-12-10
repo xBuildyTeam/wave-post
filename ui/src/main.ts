@@ -18,8 +18,12 @@ import {
   markRead,
   authorName,
   type State,
+  myLikeOf,
+  threadOf,
 } from "./state";
 import { RelayPool } from "./lib/relays";
+import { followListOf, muteListOf } from "./lib/events";
+import type { Identity } from "./lib/keys";
 import type { Filter } from "nostr-tools/filter";
 import { relayKey, normalizeRelayUrl } from "./lib/relayLabel";
 import { BadgeVerifier } from "./lib/badge";
@@ -32,6 +36,7 @@ import { applyTheme } from "./lib/theme";
 import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
 import { renderModal } from "./ui/modals";
+import { renderThread } from "./ui/render";
 import { renderWavey, answerFromSources, contextFor, loadWaveyCards, allSources } from "./ui/wavey";
 import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
@@ -89,12 +94,13 @@ let lastShape = "";
    dialog or the sidebar under the pointer. */
 function render(): void {
   const view = state.view;
-  const listViews = view === "home" || view === "following" || view === "mentions" || view === "everyone" || view === "profile";
+  const listViews = view === "global" || view === "foryou" || view === "following" || view === "mentions" || view === "profile";
   let body: string;
   if (view === "feeds") body = renderRssList(state);
   else if (view === "settings") body = renderSettings(state);
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
+  else if (view === "thread") body = renderThread(state);
   else {
     const posts = visiblePosts(state);
     body = posts.length
@@ -212,9 +218,10 @@ function restoreFields(kept: KeptFields, changed: string[] = []): void {
 
 function emptyText(view: State["view"]): string {
   if (state.loading) return "loading…";
-  if (view === "following") return "no posts yet. follow people from a profile, or open home.";
+  if (view === "following") return "no posts yet. follow people from a profile, or open global.";
+  if (view === "foryou") return "nothing ranked yet. like a few posts in global or following (👍 or l) and for you learns what you like.";
   if (view === "mentions") return "no mentions yet.";
-  if (view === "everyone") return "nothing yet. the firehose only shows what the relays return.";
+  if (view === "global") return "nothing yet. global only shows what the relays return.";
   if (view === "profile") return "no posts here yet.";
   return "no posts yet. this is a web of trust: follow a few people and their posts appear here.<br />press <b>n</b> to write the first one.";
 }
@@ -273,8 +280,27 @@ async function switchAccount(pubkey: string): Promise<void> {
   const acct = state.settings.accounts.find((a) => a.pubkey === pubkey);
   state.settings.profile = { name: acct?.name ?? "", about: "" };
   await state.host.store.set(APP_KEY, state.settings);
-  // A clean start for the new account: its follows, mutes and mentions all differ.
-  window.location.reload();
+  activateAccount(identityFromSecretKey(key));
+}
+
+/** Makes an account the active one in place (no window reload, which some hosts block). */
+function activateAccount(identity: Identity): void {
+  const pk = identity.pubkey;
+  state.identity = identity;
+  state.locked = false;
+  state.settings.pubkey = pk;
+  const acct = state.settings.accounts.find((a) => a.pubkey === pk);
+  state.settings.profile = { name: acct?.name ?? state.profiles.get(pk)?.name ?? "", about: state.profiles.get(pk)?.about ?? "" };
+  state.follows = new Set(followListOf(state.followEvents.get(pk)));
+  state.muted = new Set([...state.settings.muted, ...muteListOf(state.muteEvents.get(pk))]);
+  state.selected = null;
+  state.thread = null;
+  if (state.view === "thread") state.view = "foryou";
+  recompute(state);
+  saveSettings();
+  setStatus(`switched to ${authorName(state, pk)}`);
+  render();
+  void connectAndLoad();
 }
 
 /* ---------- first run ---------- */
@@ -355,6 +381,101 @@ async function connectAndLoad(): Promise<void> {
   relayStatusRefresh();
   render();
   void verifyBadges();
+  void loadEngagement();
+}
+
+/* ---------- likes, threads ---------- */
+
+/** Likes and replies for the posts we have, plus my own likes (For You's signals). */
+async function loadEngagement(): Promise<void> {
+  const ids = [...state.posts.values()].sort((a, b) => b.created_at - a.created_at).slice(0, 600).map((p) => p.id);
+  const filters: Filter[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    filters.push({ kinds: [NOSTR_KINDS.reaction], "#e": ids.slice(i, i + 150), limit: 2000 });
+    filters.push({ kinds: [NOSTR_KINDS.post], "#e": ids.slice(i, i + 150), limit: 1000 });
+  }
+  const me = selfPubkey(state);
+  if (me) filters.push({ kinds: [NOSTR_KINDS.reaction, NOSTR_KINDS.delete], authors: [me], limit: 500 });
+  if (!filters.length) return;
+  const events = await pool.fetch(filters, { timeoutMs: 8000, onEvent: (ev) => { if (ingestEvent(state, ev)) scheduleRepaint(); } }).catch(() => []);
+  for (const ev of events) ingestEvent(state, ev);
+  // Posts I liked that aren't loaded yet, so For You can learn from them.
+  const missing = [...state.reactions.values()].filter((r) => r.pubkey === me && !state.posts.has(r.post)).map((r) => r.post).slice(0, 200);
+  if (missing.length) {
+    const more = await pool.fetch([{ ids: missing }], { timeoutMs: 6000 }).catch(() => []);
+    for (const ev of more) ingestEvent(state, ev);
+  }
+  recompute(state);
+  render();
+}
+
+function rootOf(ev: NostrEvent): string | undefined {
+  const root = ev.tags.find((t) => t[0] === "e" && t[3] === "root");
+  return root?.[1] ?? (ev.tags.find((t) => t[0] === "e")?.[1] || undefined);
+}
+
+let threadReturn: State["view"] = "foryou";
+async function openThread(id: string): Promise<void> {
+  if (state.view !== "thread") threadReturn = state.view;
+  state.view = "thread";
+  state.thread = id;
+  state.selected = id;
+  markRead(state, id);
+  render();
+  const focus = state.posts.get(id);
+  const ids = new Set<string>([id]);
+  const root = focus ? rootOf(focus) : undefined;
+  if (root) ids.add(root);
+  if (focus?.replyTo) ids.add(focus.replyTo);
+  const filters: Filter[] = [
+    { ids: [...ids] },
+    { kinds: [NOSTR_KINDS.post], "#e": [...ids], limit: 500 },
+    { kinds: [NOSTR_KINDS.reaction], "#e": [...ids], limit: 1000 },
+  ];
+  const events = await pool.fetch(filters, { timeoutMs: 7000, onEvent: (ev) => { if (ingestEvent(state, ev)) scheduleRepaint(); } }).catch(() => []);
+  for (const ev of events) ingestEvent(state, ev);
+  // Walk up any ancestors still missing (a few hops).
+  for (let hop = 0; hop < 4; hop++) {
+    const t = threadOf(state, id);
+    const top = t.ancestors[0] ?? t.focus;
+    const up = top?.replyTo;
+    if (!up || state.posts.has(up)) break;
+    const got = await pool.fetch([{ ids: [up] }], { timeoutMs: 5000 }).catch(() => []);
+    for (const ev of got) ingestEvent(state, ev);
+    if (!got.length) break;
+  }
+  // Replies to replies.
+  const replyIds = threadOf(state, id).replies.map((r) => r.post.id).slice(0, 150);
+  if (replyIds.length) {
+    const deeper = await pool.fetch([{ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.reaction], "#e": replyIds, limit: 1000 }], { timeoutMs: 6000 }).catch(() => []);
+    for (const ev of deeper) ingestEvent(state, ev);
+  }
+  recompute(state);
+  render();
+}
+
+async function toggleLike(id: string): Promise<void> {
+  const me = state.identity;
+  if (!me) {
+    state.modal = "key-new";
+    state.modalData = {};
+    render();
+    return;
+  }
+  const post = state.posts.get(id);
+  if (!post) return;
+  const existing = myLikeOf(state, id);
+  const ev = finalizeEvent(
+    existing
+      ? { kind: NOSTR_KINDS.delete, created_at: Math.floor(Date.now() / 1000), tags: [["e", existing], ["k", "7"]], content: "" }
+      : { kind: NOSTR_KINDS.reaction, created_at: Math.floor(Date.now() / 1000), tags: [["e", post.id], ["p", post.pubkey], ["k", "1"]], content: "+" },
+    me.secretKey,
+  ) as NostrEvent;
+  ingestEvent(state, ev);
+  render();
+  const ok = await publish(ev);
+  if (ok === 0) setStatus(existing ? "unlike didn't reach a relay" : "like didn't reach a relay");
+  render();
 }
 
 let repaintTimer: number | null = null;
@@ -420,7 +541,7 @@ async function post(text: string, parent?: NostrEvent): Promise<void> {
     const template = {
       kind: NOSTR_KINDS.post,
       created_at: Math.floor(Date.now() / 1000),
-      tags: parent ? replyTags(parent) : [],
+      tags: parent ? replyTags(parent, rootOf(parent)) : [],
       content: trimmed,
     };
     const ev = await stamp(template, me.secretKey, state.settings.minDifficulty);
@@ -482,7 +603,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   const data = el.dataset;
   switch (action) {
     case "view":
-      state.view = (data.view as State["view"]) ?? "home";
+      state.view = (data.view as State["view"]) ?? "foryou";
       state.selected = null;
       state.modal = null;
       render();
@@ -500,6 +621,38 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       render();
       return;
     }
+
+    case "like":
+      if (data.id) await toggleLike(data.id);
+      return;
+
+    case "thread":
+      if (data.id) await openThread(data.id);
+      return;
+
+    case "thread-back":
+      state.view = threadReturn;
+      state.thread = null;
+      render();
+      return;
+
+    case "reply-to":
+      if (!state.identity) {
+        state.modal = "key-new";
+        state.modalData = {};
+      } else {
+        state.modal = "reply";
+        state.modalData = { id: data.id ?? "" };
+      }
+      render();
+      return;
+
+    case "reset-foryou":
+      state.settings.forYouSince = Math.floor(Date.now() / 1000);
+      saveSettings();
+      setStatus("for you starts fresh from your next likes");
+      render();
+      return;
 
     case "open-link":
       if (data.url) await state.host.openExternal(data.url).catch(() => undefined);
@@ -567,9 +720,8 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       await state.host.secrets.set(SECRET_NCRYPTSEC, null);
       await rememberAccount(identity.nsec, identity.pubkey, "");
       if (state.settings.accounts.length > 1) {
-        state.settings.pubkey = identity.pubkey;
-        await state.host.store.set(APP_KEY, state.settings);
-        window.location.reload();
+        state.modal = null;
+        activateAccount(identity);
         return;
       }
       state.identity = identity;
@@ -633,8 +785,8 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
         }
       }
       state.modal = null;
-      if (state.settings.accounts.length > 1 && state.modalData.fresh !== undefined) {
-        window.location.reload();
+      if (state.settings.accounts.length > 1 && state.modalData.fresh !== undefined && state.identity) {
+        activateAccount(state.identity);
         return;
       }
       setStatus("you're all set");
@@ -731,7 +883,6 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
     case "toggle-everyone":
       state.settings.showEveryone = !state.settings.showEveryone;
-      if (!state.settings.showEveryone && state.view === "everyone") state.view = "home";
       saveSettings();
       render();
       return;
@@ -837,7 +988,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       const title = data.title ?? "";
       const url = data.url ?? "";
       composer = limitGraphemes(`${title}${title ? " " : ""}${url}`.trim(), 280);
-      state.view = "home";
+      state.view = "foryou";
       render();
       return;
     }
@@ -1130,6 +1281,9 @@ function onKeyDown(ev: KeyboardEvent): void {
       state.modalData = {};
     } else if (state.search) {
       state.search = "";
+    } else if (state.view === "thread" && !typing) {
+      state.view = threadReturn;
+      state.thread = null;
     } else if (typing) {
       (target as HTMLElement).blur();
     }
@@ -1164,9 +1318,9 @@ function onKeyDown(ev: KeyboardEvent): void {
 
   if (gPressed) {
     gPressed = false;
-    const map: Record<string, State["view"]> = { h: "home", f: "following", m: "mentions", r: "feeds", p: "profile", n: "network", e: "everyone" };
+    const map: Record<string, State["view"]> = { g: "global", e: "global", h: "foryou", f: "following", m: "mentions", r: "feeds", p: "profile", n: "network" };
     const view = map[ev.key];
-    if (view && (view !== "everyone" || state.settings.showEveryone)) {
+    if (view) {
       state.view = view;
       render();
       if (view === "feeds") void refreshFeeds();
@@ -1195,7 +1349,7 @@ function onKeyDown(ev: KeyboardEvent): void {
       const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
       if (ta) ta.focus();
       else {
-        state.view = "home";
+        state.view = "foryou";
         render();
       }
       return;
@@ -1207,6 +1361,12 @@ function onKeyDown(ev: KeyboardEvent): void {
       render();
       return;
     }
+    case "l":
+      if (state.selected) void toggleLike(state.selected);
+      return;
+    case "Enter":
+      if (state.selected) void openThread(state.selected);
+      return;
     case "m": {
       const post = state.selected ? state.posts.get(state.selected) : null;
       if (post) void muteAuthor(post.pubkey);

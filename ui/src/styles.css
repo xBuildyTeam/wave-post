@@ -212,3 +212,10 @@ kbd { font-family: inherit; color: var(--muted); }
 .wavey .wv-msg.user { align-self: flex-end; max-width: 80%; text-align: right; }
 .wavey .wv-msg.assistant { max-width: 92%; }
 .wavey .wv-from { font-size: 11px; margin-top: 2px; }
+.post .f .act { background: none; border: 0; color: var(--muted); font: inherit; padding: 0 2px; cursor: pointer; }
+.post .f .act:hover { color: var(--fg, inherit); }
+.post .f .act.on { color: var(--accent); }
+.post .why { font-size: 11px; margin-bottom: 2px; }
+.post.reply-d { border-left: 1px solid var(--border); }
+.thread-focus .post { border-color: var(--accent); }
+.thread-bar { padding: 4px 0 8px; display: flex; gap: 10px; align-items: center; }

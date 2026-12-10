@@ -103,7 +103,10 @@ export function renderModal(state: State): string {
     case "help": {
       const rows: Array<[string, string]> = [
         ["j / k", "move down / up the list"],
-        ["g h", "home"],
+        ["g g", "global"],
+        ["g h", "for you"],
+        ["l", "like / unlike"],
+        ["enter", "open thread"],
         ["g f", "following"],
         ["g m", "mentions"],
         ["g r", "feeds (rss)"],

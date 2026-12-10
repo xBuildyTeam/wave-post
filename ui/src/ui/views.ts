@@ -93,7 +93,10 @@ export function renderSettings(state: State): string {
         <input type="text" id="set-pow" value="${state.settings.minDifficulty}" style="width:60px;border:1px solid var(--border);background:var(--bg-dark);padding:2px 6px" />
         <button class="btn small ghost" data-action="save-pow">save</button>
       </div>
-      <div class="row"><span class="lbl">show the everyone tab (raw firehose)</span>
+      <div class="row"><span class="lbl">for you learns from your likes and replies, on this computer only</span>
+        <button class="btn small ghost" data-action="reset-foryou">reset my feed</button>
+      </div>
+      <div class="row" style="display:none"><span class="lbl">everyone tab</span>
         <button class="btn small ghost" data-action="toggle-everyone">${state.settings.showEveryone ? "on" : "off"}</button>
       </div>
       <div class="row"><span class="lbl">my posts are mined to difficulty 16</span><span class="mut">nip-13</span></div>
