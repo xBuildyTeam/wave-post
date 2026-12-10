@@ -4,7 +4,7 @@ import { minePow } from "nostr-tools/nip13";
 import type { EventTemplate } from "nostr-tools/pure";
 
 interface MineRequest {
-  event: EventTemplate;
+  event: EventTemplate & { pubkey: string };
   difficulty: number;
 }
 
@@ -16,7 +16,7 @@ declare const self: {
 self.onmessage = (ev: MessageEvent<MineRequest>) => {
   const { event, difficulty } = ev.data;
   try {
-    const mined = minePow(event, difficulty, { keepCreatedAt: true });
+    const mined = minePow(event as Parameters<typeof minePow>[0], difficulty, { keepCreatedAt: true });
     self.postMessage({ ok: true, event: mined as EventTemplate });
   } catch {
     self.postMessage({ ok: false });

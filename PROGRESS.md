@@ -3,9 +3,9 @@
 Milestones (SPEC.md is the contract):
 
 - [x] (1) ui scaffold: package.json, host/types.ts, lib protocol/event/pow/labels modules
-- [ ] (1b) ui entry: index.html, main.ts, vite.config.ts, tsconfig.json
+- [x] (1b) ui entry: index.html, main.ts, vite.config.ts, tsconfig.json, vitest.config.ts (build: index.html + app.js + index.css)
 - [ ] (2) tests: spam, rss, badge verify, pow, labels, keys (vitest, SPEC 10)
-- [ ] (3) screens + styles
+- [x] (3) screens + styles: rail/center/right/footer, composer, first-run, settings, network, rss, modals (matches docs/mockup.png)
 - [ ] (4) web host + build + screenshot
 - [ ] (5) src-tauri (Tauri 2 Linux)
 - [ ] (6) .github/workflows/ci.yml

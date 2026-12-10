@@ -3,7 +3,6 @@ import type { Post, State } from "../state";
 import { authorName } from "../state";
 import { CONSENT_POINTS } from "../config";
 import { escapeHtml, relativeTime } from "../lib/text";
-import { npubOf } from "../lib/keys";
 import { relayFullUrl } from "../lib/relayLabel";
 
 function shell(title: string, body: string, actions: string, hint = ""): string {
@@ -79,6 +78,24 @@ export function renderModal(state: State): string {
          <div class="field"><span>passphrase</span><input type="password" id="unlock-pass" autocomplete="off" /></div>
          <div class="err" id="modal-err"></div>`,
         `<button class="btn" data-action="unlock">unlock</button>`,
+      );
+    }
+
+    case "opml-import": {
+      return shell(
+        "import opml",
+        `<p>paste an opml file from another reader. feeds are added, nothing is uploaded.</p>
+         <div class="field"><span>opml</span><textarea id="opml-text" spellcheck="false"></textarea></div>
+         <div class="err" id="modal-err"></div>`,
+        `${cancel}<button class="btn" data-action="opml-import">import</button>`,
+      );
+    }
+
+    case "search": {
+      return shell(
+        "search loaded posts",
+        `<div class="field"><span>text or name (only what is already loaded)</span><input type="text" id="search-text" value="${escapeHtml(state.search)}" autocomplete="off" /></div>`,
+        `${cancel}<button class="btn" data-action="run-search">search</button>`,
       );
     }
 

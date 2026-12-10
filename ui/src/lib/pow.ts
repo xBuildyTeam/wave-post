@@ -2,7 +2,7 @@
 // Mining runs in a Web Worker when one can be created (inline blob, allowed by the CSP
 // `worker-src 'self' blob:`), and falls back to a chunked main-thread loop otherwise.
 
-import { finalizeEvent, getEventHash, type Event, type EventTemplate } from "nostr-tools/pure";
+import { getPublicKey, finalizeEvent, getEventHash, type Event, type EventTemplate } from "nostr-tools/pure";
 import { minePow } from "nostr-tools/nip13";
 import PowWorker from "./pow.worker?worker&inline";
 
@@ -50,9 +50,10 @@ export async function stamp(
   if (opts.signal?.aborted) return null;
   if (difficulty <= 0) return finalizeEvent(template, secretKey);
 
+  const pubkey = getPublicKey(secretKey);
   const mined = opts.forceSync || typeof Worker === "undefined"
-    ? mineSync(template, difficulty, opts)
-    : await mineInWorker(template, difficulty, opts);
+    ? mineSync(template, difficulty, opts, pubkey)
+    : await mineInWorker(template, difficulty, opts, pubkey);
   if (!mined) return null;
   return finalizeEvent(mined, secretKey);
 }
@@ -62,8 +63,9 @@ export function mineSync(
   template: EventTemplate,
   difficulty: number,
   opts: { signal?: AbortSignal } = {},
+  pubkey = "",
 ): EventTemplate | null {
-  const mined = minePow({ ...template, tags: withNonceTag(template.tags, 0, difficulty) }, difficulty, {
+  const mined = minePow({ ...template, pubkey, tags: withNonceTag(template.tags, 0, difficulty) }, difficulty, {
     keepCreatedAt: true,
   });
   if (opts.signal?.aborted) return null;
@@ -74,12 +76,13 @@ async function mineInWorker(
   template: EventTemplate,
   difficulty: number,
   opts: StampOptions,
+  pubkey = "",
 ): Promise<EventTemplate | null> {
   let worker: Worker;
   try {
     worker = new PowWorker();
   } catch {
-    return mineSync(template, difficulty, opts);
+    return mineSync(template, difficulty, opts, pubkey);
   }
   opts.onStart?.();
   try {
@@ -99,16 +102,16 @@ async function mineInWorker(
         worker.terminate();
         resolve(null);
       };
-      worker.postMessage({ event: template, difficulty });
+      worker.postMessage({ event: { ...template, pubkey }, difficulty });
     });
-    if (result === null && !opts.signal?.aborted) return mineSync(template, difficulty, opts);
+    if (result === null && !opts.signal?.aborted) return mineSync(template, difficulty, opts, pubkey);
     return result;
   } catch {
-    return mineSync(template, difficulty, opts);
+    return mineSync(template, difficulty, opts, pubkey);
   }
 }
 
 /** Test/helper: the id an unsigned event would have, with a given nonce. */
-export function idWithNonce(template: EventTemplate, nonce: number, target: number): string {
-  return getEventHash({ ...template, tags: withNonceTag(template.tags, nonce, target) });
+export function idWithNonce(template: EventTemplate, pubkey: string, nonce: number, target: number): string {
+  return getEventHash({ ...template, pubkey, tags: withNonceTag(template.tags, nonce, target) });
 }
