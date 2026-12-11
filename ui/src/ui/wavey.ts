@@ -47,9 +47,18 @@ export function parseCardText(text: string, ref: string): Source | null {
       body = str(j.text) || str(j.body) || str(j.content) || str(j.answer) || str(j.a) || str(j.description);
     }
   } catch {
+    // Wave card text: "WAVE BOT CARD\nBOT: wavey\nTITLE: ...\n\nbody", or markdown.
     const lines = text.trim().split("\n");
-    title = (lines[0] ?? "").replace(/^#+\s*/, "").trim();
-    body = lines.slice(1).join("\n").trim() || title;
+    const head: string[] = [];
+    while (lines.length && /^(WAVE [A-Z ]*CARD|[A-Z]{2,12}:\s)/.test(lines[0] ?? "")) head.push(lines.shift() ?? "");
+    const t = head.find((l) => l.startsWith("TITLE:"));
+    if (t) {
+      title = t.slice(6).trim();
+      body = lines.join("\n").trim();
+    } else {
+      title = (lines[0] ?? "").replace(/^#+\s*/, "").trim();
+      body = lines.slice(1).join("\n").trim() || title;
+    }
   }
   if (!body) return null;
   return { title: (title || body.split(/[.\n]/)[0] || ref).slice(0, 120), text: body.slice(0, 4000), from: `wavey card ${ref}` };
@@ -92,25 +101,79 @@ export async function loadWaveyCards(read: Reader, store: Store, force = false):
 /* ---------- search and answers ---------- */
 
 // Words people use that the sources say differently.
-const SYNONYMS: Record<string, string> = { log: "sign", login: "sign", logged: "sign", signup: "create", register: "create", red: "connected", down: "connected", offline: "connected", tor: "private", vpn: "private", block: "mute", ban: "mute", password: "passphrase" };
-const STOP = new Set(["the", "and", "how", "what", "why", "are", "can", "does", "with", "for", "you", "your", "this", "that", "into", "from", "there", "isn", "wave", "post", "wavey", "about", "tell", "have", "use"]);
+const SYNONYMS: Record<string, string> = { log: "sign", login: "sign", logged: "sign", signup: "create", register: "create", red: "connected", down: "connected", offline: "connected", tor: "private", vpn: "private", block: "mute", ban: "mute", password: "passphrase", price: "cost", fee: "cost", fees: "cost", pay: "cost", nft: "card", nfts: "card", memories: "memory" };
+const STOP = new Set(["the", "and", "how", "what", "why", "are", "can", "does", "with", "for", "you", "your", "this", "that", "into", "from", "there", "isn", "about", "tell", "have", "use", "is", "a", "an", "of", "to", "in", "on", "it", "do", "i", "me", "my", "who", "where", "when", "much", "many", "get", "be", "or", "if", "so", "any", "some", "please", "explain"]);
 
-function words(q: string): string[] {
-  return (q.toLowerCase().match(/[a-z0-9]+/g) ?? []).map((w) => SYNONYMS[w] ?? w).filter((w) => w.length > 2 && !STOP.has(w));
+const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9$]+/g, " ").trim();
+
+function stem(w: string): string {
+  if (w.length > 5 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 4 && w.endsWith("ed")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
 }
 
-/** Word overlap with title hits weighted 3x. The guide wins ties (it's about this app). */
+function words(q: string): string[] {
+  return (q.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+    .map((w) => SYNONYMS[w] ?? w)
+    .filter((w) => w.length > 1 && !STOP.has(w))
+    .map(stem);
+}
+
+type Indexed = { title: Set<string>; titleText: string; body: Map<string, number>; len: number };
+const indexCache = new WeakMap<Source[], { docs: Indexed[]; df: Map<string, number>; avg: number }>();
+
+function indexOf(sources: Source[]) {
+  const hit = indexCache.get(sources);
+  if (hit) return hit;
+  const df = new Map<string, number>();
+  const docs = sources.map((s) => {
+    const tw = words(s.title);
+    const bw = words(s.text);
+    const body = new Map<string, number>();
+    for (const w of bw) body.set(w, (body.get(w) ?? 0) + 1);
+    for (const w of new Set([...tw, ...bw])) df.set(w, (df.get(w) ?? 0) + 1);
+    return { title: new Set(tw), titleText: tw.join(" "), body, len: bw.length };
+  });
+  const avg = docs.reduce((n, d) => n + d.len, 0) / Math.max(1, docs.length);
+  const out = { docs, df, avg };
+  indexCache.set(sources, out);
+  return out;
+}
+
+/** BM25 over title and body (title counts 3x, a phrase in the title gets a bonus). The guide wins ties. */
 export function searchSources(query: string, sources: Source[], limit = 3): Source[] {
-  const ws = words(query);
-  if (!ws.length) return [];
-  return sources
-    .map((t, i) => {
-      const title = t.title.toLowerCase();
-      const body = t.text.toLowerCase();
-      const score = ws.reduce((n, w) => n + (title.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0), 0);
-      return { t, score: score + (t.from === GUIDE_FROM && score > 0 ? 0.5 : 0), i };
+  const ws = [...new Set(words(query))];
+  if (!ws.length || !sources.length) return [];
+  const { docs, df, avg } = indexOf(sources);
+  const N = docs.length;
+  const phrase = ws.length > 1 ? ws.join(" ") : "";
+  const qn = norm(query);
+  return docs
+    .map((d, i) => {
+      let score = 0;
+      let matched = 0;
+      for (const w of ws) {
+        const n = df.get(w) ?? 0;
+        if (!n) continue;
+        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+        const tf = d.body.get(w) ?? 0;
+        const inTitle = d.title.has(w);
+        if (tf || inTitle) matched++;
+        score += idf * ((tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (d.len / avg))) + (inTitle ? 3 : 0));
+      }
+      if (phrase && d.titleText.includes(phrase)) score += 4;
+      // Every word of the question is in the title: this card is about exactly that.
+      if (norm(sources[i].title) === qn) score += 3;
+      const inTitle = ws.filter((w) => d.title.has(w)).length;
+      score += (3 * inTitle) / ws.length;
+      if (inTitle === ws.length) score += 2 + (d.title.size === ws.length ? 2 : d.title.size === ws.length + 1 ? 1 : 0);
+      // Most of the question's words should be there.
+      score *= matched / ws.length;
+      const s = sources[i];
+      return { t: s, score: score + (s.from === GUIDE_FROM && score > 0 ? 0.05 : 0), i };
     })
-    .filter((x) => x.score >= 1)
+    .filter((x) => x.score > 0.8)
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .slice(0, limit)
     .map((x) => x.t);

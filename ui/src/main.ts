@@ -391,6 +391,38 @@ async function connectAndLoad(): Promise<void> {
   render();
   void verifyBadges();
   void loadEngagement();
+  startLive();
+}
+
+/** New posts, likes and profile changes stream in while the app is open. */
+function startLive(): void {
+  const since = Math.floor(Date.now() / 1000) - 60;
+  const me = selfPubkey(state);
+  const filters: Filter[] = [
+    { kinds: [NOSTR_KINDS.post, NOSTR_KINDS.reaction, NOSTR_KINDS.profile], since },
+  ];
+  if (me) filters.push({ kinds: [NOSTR_KINDS.follows, NOSTR_KINDS.mute], authors: [me], since });
+  let pendingRecompute: number | null = null;
+  pool.live(filters, (ev) => {
+    if (!ingestEvent(state, ev)) return;
+    if (pendingRecompute === null) {
+      pendingRecompute = window.setTimeout(() => {
+        pendingRecompute = null;
+        recompute(state);
+        relayStatusRefresh();
+        scheduleRepaint();
+        scheduleCacheSave();
+      }, 800);
+    }
+  });
+}
+
+function releasePointer(): void {
+  pointerHeld = false;
+  if (renderPending) {
+    renderPending = false;
+    render();
+  }
 }
 
 /* ---------- local cache: the last feed shows instantly on the next start ---------- */
@@ -772,6 +804,10 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
     case "draft-discard":
       if (data.id) await dropAgentDraft(data.id);
+      return;
+
+    case "refresh":
+      if (!state.loading) void connectAndLoad();
       return;
 
     case "global-scope":
@@ -1543,6 +1579,9 @@ function onKeyDown(ev: KeyboardEvent): void {
       if (post) void muteAuthor(post.pubkey);
       return;
     }
+    case ".":
+      if (!state.loading) void connectAndLoad();
+      return;
     case "/": {
       state.search = "";
       state.modal = "search";
@@ -1620,6 +1659,8 @@ async function boot(): Promise<void> {
   root.addEventListener("mousedown", (ev) => {
     downTarget = ev.target;
     pointerHeld = true;
+    // A press that never reports its release (window drag, release outside) must not freeze the screen.
+    window.setTimeout(releasePointer, 1500);
   });
   window.addEventListener("mouseup", () => {
     pointerHeld = false;
@@ -1631,9 +1672,8 @@ async function boot(): Promise<void> {
       }
     }, 0);
   });
-  window.addEventListener("blur", () => {
-    pointerHeld = false;
-  });
+  window.addEventListener("blur", releasePointer);
+  document.addEventListener("visibilitychange", releasePointer);
   root.addEventListener("click", (ev) => {
     const target = (ev.target as HTMLElement).closest("[data-action]") as HTMLElement | null;
     if (!target) return;

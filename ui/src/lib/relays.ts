@@ -169,6 +169,34 @@ export class RelayPool {
     });
   }
 
+  private liveSubs: Array<{ close: () => void }> = [];
+
+  /** Keep a subscription open on every relay so new posts arrive without reloading. */
+  live(filters: Filter[], onEvent: (ev: NostrEvent) => void): void {
+    this.stopLive();
+    const skip = this.skipped();
+    for (const url of this.relays.filter((r) => !skip.has(r))) {
+      this.pool
+        .ensureRelay(url, { connectionTimeout: 8000 })
+        .then((relay) => {
+          const sub = relay.subscribe(filters, { onevent: (e: Event) => onEvent(e as NostrEvent) });
+          this.liveSubs.push(sub);
+        })
+        .catch(() => this.noteFail(url));
+    }
+  }
+
+  stopLive(): void {
+    for (const s of this.liveSubs) {
+      try {
+        s.close();
+      } catch {
+        /* closed */
+      }
+    }
+    this.liveSubs = [];
+  }
+
   /** Publish to every relay; resolves with one result per relay. */
   async publish(event: NostrEvent, only?: readonly string[]): Promise<PublishResult[]> {
     const pick = only ? new Set(only.map(relayKey)) : null;
@@ -184,6 +212,7 @@ export class RelayPool {
   }
 
   close(): void {
+    this.stopLive();
     for (const sub of this.inflight) {
       try {
         sub.close();

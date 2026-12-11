@@ -82,8 +82,8 @@ export function renderHead(state: State): string {
     const sw = `<span class="scope"><button class="btn small${scope === "wave" ? "" : " ghost"}" data-action="global-scope" data-scope="wave">wave</button><button class="btn small${scope === "all" ? "" : " ghost"}" data-action="global-scope" data-scope="all">all nostr</button></span>`;
     parts.push(scope === "wave" ? "posts made with wave | post" : "every public post on nostr, spam filtered locally");
     if (state.search) parts.push(`search “${state.search}”`);
-    if (state.loading) parts.push("loading…");
-    return `<b>global</b>${sw}<span>${escapeHtml(parts.join(" · "))}</span>`;
+    if (state.loading) parts.push(loadingText(state));
+    return `<b>global</b>${sw}<span>${escapeHtml(parts.join(" · "))}</span>${refreshBtn(state)}`;
   } else if (state.view === "thread") {
     parts.push("esc to go back");
   } else if (state.view === "feeds") {
@@ -96,8 +96,18 @@ export function renderHead(state: State): string {
     parts.push(state.network.mode === "private" ? "private route" : "direct");
   }
   if (state.search) parts.push(`search “${state.search}”`);
-  if (state.loading) parts.push("loading…");
-  return `<b>${escapeHtml(titles[state.view])}</b><span>${escapeHtml(parts.join(" · "))}</span>`;
+  if (state.loading) parts.push(loadingText(state));
+  const feedView = ["foryou", "following", "mentions", "profile", "thread"].includes(state.view);
+  return `<b>${escapeHtml(titles[state.view])}</b><span>${escapeHtml(parts.join(" · "))}</span>${feedView ? refreshBtn(state) : ""}`;
+}
+
+function loadingText(state: State): string {
+  const up = state.settings.relays.filter((u) => state.relayStatus.get(u)).length;
+  return up ? `loading · ${up} of ${state.settings.relays.length} relays` : "connecting…";
+}
+
+function refreshBtn(state: State): string {
+  return `<button class="btn small ghost refresh" data-action="refresh" title="refresh (.)"${state.loading ? " disabled" : ""}>↻ refresh</button>`;
 }
 
 function badgeTags(state: State, post: Post): string {

@@ -221,3 +221,4 @@ kbd { font-family: inherit; color: var(--muted); }
 .thread-bar { padding: 4px 0 8px; display: flex; gap: 10px; align-items: center; }
 .main-head .scope { display: inline-flex; gap: 4px; margin: 0 10px; }
 .about p { line-height: 1.5; }
+.main-head .refresh { margin-left: auto; }

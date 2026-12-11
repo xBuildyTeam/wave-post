@@ -38,7 +38,7 @@ On Omarchy, an agent on your computer (Claude Code, opencode) can read your feed
 ## Faster starts
 Wave | Post saves your last feed on this computer, so it shows right away on the next start while new posts load. Relays that refuse the private route are skipped for ten minutes and then tried again. Wavey's cards are built into the app and refresh from Theta in the background.
 
-## About Wave
+## The about wave page
 About wave in the sidebar links to oswave.io (what Wave is) and web.oswave.io (Wave in your browser).
 
 ## Blocking spam

@@ -83,8 +83,26 @@ const CHECK_HOSTS: [&str; 4] = ["relay.snort.social", "nostr.bitcoiner.social", 
 
 /// Asks the SOCKS proxy to open a connection to a public relay. Succeeds only once arti/Tor has
 /// actually bootstrapped. Uses domain names (remote DNS), so nothing is resolved locally.
+/// Asks every check host at once and answers as soon as one gets through (at most ~9 s).
 fn socks_reaches(port: u16) -> bool {
-    CHECK_HOSTS.iter().any(|h| socks_reaches_host(port, h.as_bytes()))
+    let (tx, rx) = std::sync::mpsc::channel();
+    for h in CHECK_HOSTS.iter() {
+        let tx = tx.clone();
+        let host = h.as_bytes();
+        std::thread::spawn(move || {
+            let _ = tx.send(socks_reaches_host(port, host));
+        });
+    }
+    drop(tx);
+    let deadline = std::time::Instant::now() + Duration::from_secs(9);
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(true) => return true,
+            Ok(false) => continue,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 fn socks_reaches_host(port: u16, host: &[u8]) -> bool {
