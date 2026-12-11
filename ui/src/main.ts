@@ -4,6 +4,9 @@
 import "./styles.css";
 import type { Host, NostrEvent } from "./host/types";
 import { createWebHost } from "./host/web";
+import { createWdpHost } from "./dapp/host";
+import { handleAction } from "./actions";
+import { app } from "./appctx";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
 import {
@@ -12,8 +15,6 @@ import {
   recompute,
   visiblePosts,
   selfPubkey,
-  addFeed,
-  removeFeed,
   setFeed,
   markRead,
   authorName,
@@ -27,13 +28,13 @@ import { RelayPool } from "./lib/relays";
 import { followListOf, muteListOf } from "./lib/events";
 import type { Identity } from "./lib/keys";
 import type { Filter } from "nostr-tools/filter";
-import { relayKey, normalizeRelayUrl } from "./lib/relayLabel";
+import { relayKey } from "./lib/relayLabel";
 import { BadgeVerifier } from "./lib/badge";
-import { identityFromSecretKey, importSecretKey, encryptSecretKey, newSecretKey, npubOf } from "./lib/keys";
+import { identityFromSecretKey, importSecretKey, npubOf } from "./lib/keys";
 import { stamp } from "./lib/pow";
 import { replyTags, badgeRefOf } from "./lib/events";
 import { countGraphemes, limitGraphemes, escapeHtml } from "./lib/text";
-import { parseFeed, exportPostsAtom, buildOpml, parseOpml } from "./lib/rss";
+import { parseFeed } from "./lib/rss";
 import { applyTheme } from "./lib/theme";
 import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
@@ -45,11 +46,11 @@ import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
 
 const APP_KEY = "settings";
-const SECRET_NSEC = "nsec";
-const SECRET_NCRYPTSEC = "ncryptsec";
+export const SECRET_NSEC = "nsec";
+export const SECRET_NCRYPTSEC = "ncryptsec";
 
-let state: State;
-let pool: RelayPool;
+export let state: State;
+export let pool: RelayPool;
 let badges: BadgeVerifier;
 let composer = "";
 let busy = false;
@@ -57,12 +58,13 @@ let root: HTMLElement;
 
 /** Wave desktop's preload exposes window.wavePost (SPEC sec 2); Tauri and the dev web host otherwise. */
 function mountHost(): Host {
+  if (import.meta.env.MODE === "dapp") return createWdpHost();
   const desktop = (window as unknown as { wavePost?: Host }).wavePost;
   if (desktop && desktop.kind === "wave-desktop") return desktop;
   return isTauri() ? createTauriHost() : createWebHost();
 }
 
-function saveSettings(): void {
+export function saveSettings(): void {
   void state.host.store.set(APP_KEY, state.settings);
 }
 
@@ -98,7 +100,7 @@ let dataVersion = 0;
 let memoKey = "";
 let memoPosts: ReturnType<typeof visiblePosts> = [];
 
-function bumpData(): void {
+export function bumpData(): void {
   dataVersion++;
 }
 
@@ -114,7 +116,7 @@ function memoVisiblePosts(): ReturnType<typeof visiblePosts> {
 
 
 /** Switch views with a short "loading" bar first, so a big feed never looks frozen. */
-async function switchView(next: State["view"]): Promise<void> {
+export async function switchView(next: State["view"]): Promise<void> {
   state.view = next;
   const list = root.querySelector("#list");
   list?.classList.add("switching");
@@ -131,7 +133,7 @@ let lastShape = "";
    dialog or the sidebar under the pointer. */
 let limitView = "";
 
-function render(): void {
+export function render(): void {
   const view = state.view;
   if (view !== limitView) {
     // Leaving a view: remember its scroll spot before the list is replaced.
@@ -301,16 +303,16 @@ function composerHtml(): string {
     </div>`;
 }
 
-function setStatus(text: string): void {
+export function setStatus(text: string): void {
   state.status = text;
 }
 
 /* ---------- accounts ----------
    Each account's key sits in the secret store under its own name; the active one is also in
    SECRET_NSEC. Several accounts can't be combined with the passphrase lock (it covers one key). */
-const acctSecret = (pubkey: string) => `acct-${pubkey.slice(0, 32)}`;
+export const acctSecret = (pubkey: string) => `acct-${pubkey.slice(0, 32)}`;
 
-async function rememberAccount(nsec: string, pubkey: string, name: string): Promise<void> {
+export async function rememberAccount(nsec: string, pubkey: string, name: string): Promise<void> {
   await state.host.secrets.set(acctSecret(pubkey), nsec);
   const list = state.settings.accounts.filter((a) => a.pubkey !== pubkey);
   const old = state.settings.accounts.find((a) => a.pubkey === pubkey);
@@ -319,7 +321,7 @@ async function rememberAccount(nsec: string, pubkey: string, name: string): Prom
   saveSettings();
 }
 
-async function switchAccount(pubkey: string): Promise<void> {
+export async function switchAccount(pubkey: string): Promise<void> {
   const nsec = await state.host.secrets.get(acctSecret(pubkey));
   const key = nsec ? importSecretKey(nsec) : null;
   if (!nsec || !key) {
@@ -336,7 +338,7 @@ async function switchAccount(pubkey: string): Promise<void> {
 }
 
 /** Makes an account the active one in place (no window reload, which some hosts block). */
-function activateAccount(identity: Identity): void {
+export function activateAccount(identity: Identity): void {
   const pk = identity.pubkey;
   state.identity = identity;
   state.locked = false;
@@ -359,6 +361,7 @@ function activateAccount(identity: Identity): void {
 /* ---------- first run ---------- */
 
 async function loadIdentity(): Promise<void> {
+  if (state.host.accounts) return syncHostAccounts(true);
   const ncrypt = await state.host.secrets.get(SECRET_NCRYPTSEC);
   if (ncrypt) {
     state.locked = true;
@@ -384,7 +387,7 @@ function firstRun(): void {
 
 /* ---------- relay pipeline ---------- */
 
-function currentRelays(): string[] {
+export function currentRelays(): string[] {
   return state.settings.relays;
 }
 
@@ -393,7 +396,7 @@ function relayStatusRefresh(): void {
   for (const url of state.settings.relays) state.relayStatus.set(url, status.get(relayKey(url)) ?? false);
 }
 
-async function connectAndLoad(): Promise<void> {
+export async function connectAndLoad(): Promise<void> {
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
     // Never keep or open relay connections while the private route is down.
@@ -533,7 +536,7 @@ async function checkAgentDrafts(): Promise<void> {
   render();
 }
 
-async function dropAgentDraft(id: string): Promise<void> {
+export async function dropAgentDraft(id: string): Promise<void> {
   const list = (await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null)) ?? [];
   const rest = (Array.isArray(list) ? list : []).filter((d) => d.id !== id);
   await state.host.store.set(DRAFTS_KEY, rest.length ? rest : null).catch(() => undefined);
@@ -594,8 +597,8 @@ function rootOf(ev: NostrEvent): string | undefined {
   return root?.[1] ?? (ev.tags.find((t) => t[0] === "e")?.[1] || undefined);
 }
 
-let threadReturn: State["view"] = "foryou";
-async function openThread(id: string): Promise<void> {
+export let threadReturn: State["view"] = "foryou";
+export async function openThread(id: string): Promise<void> {
   if (state.view !== "thread") threadReturn = state.view;
   state.view = "thread";
   state.thread = id;
@@ -635,7 +638,7 @@ async function openThread(id: string): Promise<void> {
   render();
 }
 
-async function toggleLike(id: string): Promise<void> {
+export async function toggleLike(id: string): Promise<void> {
   const me = state.identity;
   if (!me) {
     state.modal = "key-new";
@@ -646,11 +649,10 @@ async function toggleLike(id: string): Promise<void> {
   const post = state.posts.get(id);
   if (!post) return;
   const existing = myLikeOf(state, id);
-  const ev = finalizeEvent(
+  const ev = await signTemplate(
     existing
       ? { kind: NOSTR_KINDS.delete, created_at: Math.floor(Date.now() / 1000), tags: [["e", existing], ["k", "7"]], content: "" }
       : { kind: NOSTR_KINDS.reaction, created_at: Math.floor(Date.now() / 1000), tags: [["e", post.id], ["p", post.pubkey], ["k", "1"]], content: "+" },
-    me.secretKey,
   ) as NostrEvent;
   ingestEvent(state, ev);
   render();
@@ -706,6 +708,24 @@ async function verifyBadges(): Promise<void> {
 
 /* ---------- publishing ---------- */
 
+/** Signs as the current account. Hosts that keep the keys (the Wave dApp) sign for us; otherwise the
+ *  key in memory signs, with proof of work when asked. */
+export async function signTemplate(template: { kind: number; content: string; tags: string[][]; created_at: number }, pow = 0): Promise<NostrEvent> {
+  const me = state.identity;
+  if (!me) throw new Error("sign in first");
+  if (state.host.signer) {
+    const ev = await state.host.signer.sign(template, pow);
+    if (!ev) throw new Error("wave didn't sign it");
+    return ev;
+  }
+  if (pow > 0) {
+    const ev = await stamp(template, me.secretKey, pow);
+    if (!ev) throw new Error("cancelled");
+    return ev as NostrEvent;
+  }
+  return finalizeEvent(template, me.secretKey) as NostrEvent;
+}
+
 async function publish(event: NostrEvent): Promise<number> {
   const results = await pool.publish(event, postRelays(state, event.pubkey, WAVE_RELAY));
   const ok = results.filter((r) => r.ok).length;
@@ -713,7 +733,7 @@ async function publish(event: NostrEvent): Promise<number> {
   return ok;
 }
 
-async function post(text: string, parent?: NostrEvent): Promise<void> {
+export async function post(text: string, parent?: NostrEvent): Promise<void> {
   const me = state.identity;
   if (!me) return;
   const trimmed = limitGraphemes(text.trim(), 280);
@@ -727,7 +747,7 @@ async function post(text: string, parent?: NostrEvent): Promise<void> {
       tags: [...(parent ? replyTags(parent, rootOf(parent)) : []), ["client", "wave-post"]],
       content: trimmed,
     };
-    const ev = await stamp(template, me.secretKey, state.settings.minDifficulty);
+    const ev = await signTemplate(template, state.settings.minDifficulty);
     if (!ev) return;
     ingestEvent(state, ev);
     const ok = await publish(ev as NostrEvent);
@@ -743,7 +763,7 @@ async function post(text: string, parent?: NostrEvent): Promise<void> {
   }
 }
 
-async function publishProfile(name: string, about: string): Promise<void> {
+export async function publishProfile(name: string, about: string): Promise<void> {
   const me = state.identity;
   if (!me) return;
   const profile = { ...(state.profiles.get(me.pubkey) ?? {}), name, about, wave_badge: state.profiles.get(me.pubkey)?.waveBadge };
@@ -753,14 +773,24 @@ async function publishProfile(name: string, about: string): Promise<void> {
     tags: [] as string[][],
     content: JSON.stringify(profile),
   };
-  const ev = finalizeEvent(template, me.secretKey) as NostrEvent;
+  const ev = await signTemplate(template);
   ingestEvent(state, ev);
   state.settings.profile = { name, about };
   saveSettings();
   await publish(ev);
 }
 
-/* ---------- actions ---------- */
+/* ---------- actions (handleAction lives in actions.ts) ---------- */
+
+export function getComposer(): string {
+  return composer;
+}
+export function setComposer(text: string): void {
+  composer = text;
+}
+export function growList(): void {
+  listLimit += PAGE;
+}
 
 /** Dialogs that only close through their own buttons: setup steps, keys, and anything with typed text. */
 const STICKY_MODALS = new Set(["consent", "key-new", "import", "backup", "unlock", "mint-pin", "mint-badge-confirm"]);
@@ -772,608 +802,45 @@ function modalIsSticky(): boolean {
   return [...fields].some((f) => f.value.trim() !== "" && f.defaultValue !== f.value);
 }
 
-function modalError(text: string): void {
+export function modalError(text: string): void {
   const el = document.getElementById("modal-err");
   if (el) el.textContent = text;
 }
 
-function value(id: string): string {
+export function value(id: string): string {
   const el = document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null;
   return el?.value.trim() ?? "";
 }
 
-async function handleAction(action: string, el: HTMLElement): Promise<void> {
-  const data = el.dataset;
-  switch (action) {
-    case "view":
-      state.selected = null;
-      state.modal = null;
-      await switchView((data.view as State["view"]) ?? "foryou");
-      if (state.view === "feeds") void refreshFeeds();
-      if (state.view === "wavey") {
-        void ensureWaveyCards();
-        scrollWavey();
-      }
-      return;
+// In the Wave dApp, Wave keeps the keys: these buttons open Wave's own account windows instead.
+export const HOST_ACCOUNT_ACTIONS: Record<string, "create" | "import" | "backup" | "switch" | "remove"> = {
+  "create-key": "create", "import-key": "import", "show-backup": "backup", "switch-account": "switch", "remove-account": "remove",
+};
 
-    case "select": {
-      const id = data.id ?? "";
-      state.selected = id;
-      markRead(state, id);
-      render();
-      return;
-    }
+const hostIdentity = (pubkey: string): Identity => ({ pubkey, npub: npubOf(pubkey), nsec: "", secretKey: new Uint8Array(0) });
 
-    case "like":
-      if (data.id) await toggleLike(data.id);
-      return;
-
-    case "thread":
-      if (data.id) await openThread(data.id);
-      return;
-
-    case "thread-back":
-      state.view = threadReturn;
-      state.thread = null;
-      render();
-      return;
-
-    case "reply-to":
-      if (!state.identity) {
-        state.modal = "key-new";
-        state.modalData = {};
-      } else {
-        state.modal = "reply";
-        state.modalData = { id: data.id ?? "" };
-      }
-      render();
-      return;
-
-    case "draft-post": {
-      const d = state.agentDrafts.find((x) => x.id === data.id);
-      if (!d) return;
-      if (!state.identity) {
-        state.modal = "key-new";
-        state.modalData = {};
-        render();
-        return;
-      }
-      const parent = d.reply_to ? state.posts.get(d.reply_to) : undefined;
-      await post(d.text, parent);
-      await dropAgentDraft(d.id);
-      return;
-    }
-
-    case "draft-edit": {
-      const d = state.agentDrafts.find((x) => x.id === data.id);
-      if (!d) return;
-      if (d.reply_to && state.posts.has(d.reply_to)) {
-        state.modal = "reply";
-        state.modalData = { id: d.reply_to, text: d.text };
-      } else {
-        composer = d.text;
-        if (!["global", "foryou", "following"].includes(state.view)) state.view = "foryou";
-      }
-      await dropAgentDraft(d.id);
-      return;
-    }
-
-    case "draft-discard":
-      if (data.id) await dropAgentDraft(data.id);
-      return;
-
-    case "more":
-      listLimit += PAGE;
-      render();
-      return;
-
-    case "refresh":
-      if (!state.loading) void connectAndLoad();
-      return;
-
-    case "global-scope":
-      state.settings.globalScope = data.scope === "wave" ? "wave" : "all";
-      saveSettings();
-      render();
-      return;
-
-    case "post-to": {
-      const me = selfPubkey(state);
-      if (!me) return;
-      const mode = (data.mode as "all" | "wave" | "some") ?? "all";
-      const cur = state.settings.postTo?.[me];
-      state.settings.postTo = { ...(state.settings.postTo ?? {}), [me]: { mode, relays: mode === "some" ? cur?.relays ?? [...state.settings.relays] : undefined } };
-      saveSettings();
-      render();
-      return;
-    }
-
-    case "post-to-relay": {
-      const me = selfPubkey(state);
-      const url = data.url ?? "";
-      if (!me || !url) return;
-      const cur = state.settings.postTo?.[me] ?? { mode: "some" as const, relays: [...state.settings.relays] };
-      const set = new Set(cur.relays ?? []);
-      if (set.has(url)) set.delete(url);
-      else set.add(url);
-      state.settings.postTo = { ...(state.settings.postTo ?? {}), [me]: { mode: "some", relays: state.settings.relays.filter((r) => set.has(r)) } };
-      saveSettings();
-      render();
-      return;
-    }
-
-    case "reset-foryou":
-      state.settings.forYouSince = Math.floor(Date.now() / 1000);
-      saveSettings();
-      setStatus("for you starts fresh from your next likes");
-      render();
-      return;
-
-    case "open-link":
-      if (data.url) await state.host.openExternal(data.url).catch(() => undefined);
-      return;
-
-    case "modal":
-      state.modal = data.modal ?? null;
-      state.modalData = { ...data };
-      render();
-      return;
-
-    case "wavey-topic":
-      if (data.topic) await askWavey(data.topic);
-      return;
-
-    case "wavey-ask":
-      await askWavey();
-      return;
-
-    case "close-modal":
-    case "overlay":
-      state.modal = null;
-      state.modalData = {};
-      render();
-      return;
-
-    case "consent-continue": {
-      const box = document.getElementById("consent-ok") as HTMLInputElement | null;
-      if (!box?.checked) return modalError("tick “I understand” to continue.");
-      state.settings.consent = true;
-      saveSettings();
-      state.modal = selfPubkey(state) ? null : "key-new";
-      void connectAndLoad();
-      render();
-      return;
-    }
-
-    case "create-key": {
-      const name = value("key-name");
-      const bio = value("key-bio");
-      if (state.identity && state.settings.passphraseLock) return modalError("remove the passphrase lock (settings) to use more than one account.");
-      const secret = newSecretKey();
-      const identity = identityFromSecretKey(secret);
-      await state.host.secrets.set(SECRET_NSEC, identity.nsec);
-      await rememberAccount(identity.nsec, identity.pubkey, name);
-      state.identity = identity;
-      state.settings.pubkey = identity.pubkey;
-      state.settings.profile = { name, about: bio };
-      saveSettings();
-      state.modal = "backup";
-      state.modalData = { nsec: identity.nsec, fresh: "1" };
-      render();
-      if (name || bio) void publishProfile(name, bio);
-      return;
-    }
-
-    case "import-key": {
-      const input = value("import-key");
-      const pass = value("import-pass");
-      const secret = importSecretKey(input, pass || undefined);
-      if (!secret) return modalError("that is not an nsec, ncryptsec or 64 character hex key.");
-      if (state.identity && state.settings.passphraseLock) return modalError("remove the passphrase lock (settings) to use more than one account.");
-      const identity = identityFromSecretKey(secret);
-      await state.host.secrets.set(SECRET_NSEC, identity.nsec);
-      await state.host.secrets.set(SECRET_NCRYPTSEC, null);
-      await rememberAccount(identity.nsec, identity.pubkey, "");
-      if (state.settings.accounts.length > 1) {
-        state.modal = null;
-        activateAccount(identity);
-        return;
-      }
-      state.identity = identity;
-      state.locked = false;
-      state.settings.pubkey = identity.pubkey;
-      state.settings.passphraseLock = false;
-      saveSettings();
-      state.modal = null;
-      render();
-      void connectAndLoad();
-      return;
-    }
-
-    case "copy-nsec": {
-      const nsec = String(state.modalData.nsec ?? state.identity?.nsec ?? "");
-      try {
-        await navigator.clipboard.writeText(nsec);
-        setStatus("key copied");
-      } catch {
-        setStatus("could not copy; select the text instead");
-      }
-      return;
-    }
-
-    case "save-backup": {
-      const nsec = String(state.modalData.nsec ?? "");
-      const pass = value("backup-pass");
-      if (!pass) return modalError("enter a passphrase for the encrypted backup.");
-      try {
-        const key = importSecretKey(nsec);
-        if (!key) throw new Error("bad key");
-        const ncryptsec = encryptSecretKey(key, pass);
-        const saved = await state.host.saveFile("wave-post-backup.ncryptsec.txt", ncryptsec);
-        if (saved === false) return modalError("not saved. try again, or copy the key instead.");
-        setStatus("encrypted backup saved");
-        const el = document.getElementById("modal-err");
-        if (el) {
-          el.textContent = "encrypted backup saved. press done when you're ready.";
-          el.classList.add("ok");
-        }
-      } catch (err) {
-        modalError(String(err));
-      }
-      return;
-    }
-
-    case "backup-done": {
-      const lock = document.getElementById("backup-lock") as HTMLInputElement | null;
-      const pass = value("backup-pass");
-      if (lock?.checked) {
-        if (!pass) return modalError("a passphrase is needed to lock the app.");
-        if (state.settings.accounts.length > 1) return modalError("the passphrase lock works with one account. remove the other accounts first, or untick the lock.");
-        const key = state.identity?.secretKey;
-        if (key) {
-          const ncryptsec = encryptSecretKey(key, pass);
-          await state.host.secrets.set(SECRET_NCRYPTSEC, ncryptsec);
-          await state.host.secrets.set(SECRET_NSEC, null);
-          if (state.identity) await state.host.secrets.set(acctSecret(state.identity.pubkey), null);
-          state.settings.passphraseLock = true;
-          saveSettings();
-        }
-      }
-      state.modal = null;
-      if (state.settings.accounts.length > 1 && state.modalData.fresh !== undefined && state.identity) {
-        activateAccount(state.identity);
-        return;
-      }
-      setStatus("you're all set");
-      render();
-      void connectAndLoad();
-      return;
-    }
-
-    case "unlock": {
-      const pass = value("unlock-pass");
-      const ncryptsec = await state.host.secrets.get(SECRET_NCRYPTSEC);
-      if (!ncryptsec) return modalError("no locked key found.");
-      try {
-        const key = importSecretKey(ncryptsec, pass);
-        if (!key) throw new Error("wrong passphrase");
-        const identity = identityFromSecretKey(key);
-        state.identity = identity;
-        state.settings.pubkey = identity.pubkey;
-        state.locked = false;
-        state.modal = null;
-        render();
-        void connectAndLoad();
-      } catch {
-        modalError("wrong passphrase.");
-      }
-      return;
-    }
-
-    case "save-relay": {
-      const url = normalizeRelayUrl(value("relay-url"));
-      if (!url) return modalError("that is not a wss:// or ws:// relay url.");
-      const old = data.url;
-      if (old) {
-        state.settings.relays = state.settings.relays.map((r) => (r === old ? url : r));
-      } else if (!state.settings.relays.includes(url)) {
-        state.settings.relays.push(url);
-      }
-      state.relayStatus.set(url, false);
-      saveSettings();
-      pool.setRelays(currentRelays());
-      state.modal = null;
-      render();
-      return;
-    }
-
-    case "add-account":
-      if (state.settings.passphraseLock) {
-        setStatus("remove the passphrase lock to use more than one account");
-        render();
-        return;
-      }
-      state.modal = "key-new";
-      state.modalData = { adding: "1" };
-      render();
-      return;
-
-    case "switch-account":
-      if (data.pubkey && data.pubkey !== selfPubkey(state)) await switchAccount(data.pubkey);
-      return;
-
-    case "remove-account": {
-      const pk = data.pubkey;
-      if (!pk || pk === selfPubkey(state)) return;
-      await state.host.secrets.set(acctSecret(pk), null);
-      state.settings.accounts = state.settings.accounts.filter((a) => a.pubkey !== pk);
-      saveSettings();
-      setStatus("account removed from this computer");
-      render();
-      return;
-    }
-
-    case "remove-relay":
-      if (data.url) state.settings.relays = state.settings.relays.filter((r) => r !== data.url);
-      saveSettings();
-      pool.setRelays(currentRelays());
-      render();
-      return;
-
-    case "reset-relays":
-      state.settings.relays = [...defaultSettings().relays];
-      saveSettings();
-      pool.setRelays(currentRelays());
-      render();
-      return;
-
-    case "save-pow": {
-      const n = Number(value("set-pow"));
-      if (!Number.isFinite(n) || n < 0 || n > 32) return modalError("difficulty must be 0 to 32.");
-      state.settings.minDifficulty = Math.floor(n);
-      saveSettings();
-      render();
-      return;
-    }
-
-    case "toggle-everyone":
-      state.settings.showEveryone = !state.settings.showEveryone;
-      saveSettings();
-      render();
-      return;
-
-    case "show-backup":
-      state.modalData = { nsec: state.identity?.nsec ?? "" };
-      state.modal = "backup";
-      render();
-      return;
-
-    case "toggle-lock": {
-      if (state.settings.passphraseLock) {
-        state.settings.passphraseLock = false;
-        await state.host.secrets.set(SECRET_NCRYPTSEC, null);
-        if (state.identity) await state.host.secrets.set(SECRET_NSEC, state.identity.nsec);
-        saveSettings();
-        setStatus("passphrase lock removed");
-      } else {
-        state.modalData = { nsec: state.identity?.nsec ?? "" };
-        state.modal = "backup";
-      }
-      render();
-      return;
-    }
-
-    case "export-rss": {
-      const me = selfPubkey(state);
-      if (!me) return;
-      const mine = [...state.posts.values()].filter((p) => p.pubkey === me).sort((a, b) => a.created_at - b.created_at);
-      const atom = exportPostsAtom(mine, { title: authorName(state, me), npub: npubOf(me) });
-      await state.host.saveFile("wave-post.xml", atom);
-      setStatus("exported your posts as atom");
-      render();
-      return;
-    }
-
-    case "opml-import": {
-      const text = value("opml-text");
-      if (!text) return modalError("paste an opml file first.");
-      const feeds = parseOpml(text);
-      if (feeds.length === 0) return modalError("no feeds found in that opml.");
-      for (const f of feeds) addFeed(state, f.url, f.title);
-      saveSettings();
-      state.modal = null;
-      render();
-      void refreshFeeds();
-      return;
-    }
-
-    case "opml-export": {
-      const opml = buildOpml(state.settings.feeds);
-      await state.host.saveFile("wave-post-feeds.opml", opml);
-      setStatus("exported opml");
-      return;
-    }
-
-    case "add-blocklist": {
-      // Accept an npub or hex pubkey.
-      const pubkey = resolvePubkey(value("blocklist-key"));
-      if (!pubkey) return modalError("paste an npub or a 64 character hex pubkey.");
-      if (!state.settings.blocklists.includes(pubkey)) state.settings.blocklists.push(pubkey);
-      saveSettings();
-      state.modal = null;
-      render();
-      void connectAndLoad();
-      return;
-    }
-
-    case "remove-blocklist":
-      if (data.pubkey) state.settings.blocklists = state.settings.blocklists.filter((k) => k !== data.pubkey);
-      saveSettings();
-      recompute(state);
-  bumpData();
-      render();
-      return;
-
-    case "add-feed": {
-      const url = value("feed-url");
-      if (!/^https?:\/\//.test(url)) return modalError("feeds must be http(s) urls.");
-      const title = value("feed-title") || new URL(url).hostname;
-      addFeed(state, url, title);
-      saveSettings();
-      state.modal = null;
-      render();
-      void refreshFeeds();
-      return;
-    }
-
-    case "remove-feed":
-      if (data.url) removeFeed(state, data.url);
-      saveSettings();
-      render();
-      return;
-
-    case "refresh-feeds":
-      void refreshFeeds();
-      return;
-
-    case "rss-open":
-      if (data.url) await state.host.openExternal(data.url).catch(() => undefined);
-      return;
-
-    case "rss-share": {
-      const title = data.title ?? "";
-      const url = data.url ?? "";
-      composer = limitGraphemes(`${title}${title ? " " : ""}${url}`.trim(), 280);
-      state.view = "foryou";
-      render();
-      return;
-    }
-
-    case "save-profile": {
-      const name = value("profile-name");
-      const about = value("profile-bio");
-      await publishProfile(name, about);
-      state.modal = null;
-      render();
-      return;
-    }
-
-    case "send-reply": {
-      const text = value("reply-text");
-      const parent = state.posts.get(data.id ?? "");
-      if (!parent) return modalError("that post is gone.");
-      if (!text) return modalError("write a reply first.");
-      await post(text, parent);
-      return;
-    }
-
-    case "post":
-      await post(composer);
-      return;
-
-    case "start-private": {
-      const ok = await state.host.network.startPrivate();
-      const status = await state.host.network.status();
-      state.network = status;
-      setStatus(ok ? "private route started" : "no tor or arti found on this computer");
-      render();
-      if (ok) void connectAndLoad();
-      return;
-    }
-
-    case "set-mode": {
-      const mode = data.mode === "direct" ? "direct" : "private";
-      state.settings.mode = mode;
-      saveSettings();
-      await state.host.network.setMode(mode);
-      state.network = await state.host.network.status();
-      render();
-      void connectAndLoad();
-      return;
-    }
-
-    case "run-search": {
-      state.search = value("search-text");
-      state.modal = null;
-      render();
-      return;
-    }
-
-    case "why":
-      state.modal = "why";
-      render();
-      return;
-
-    case "help":
-      state.modal = "help";
-      render();
-      return;
-
-    case "mint-explain":
-      state.modal = "mint-explain";
-      render();
-      return;
-
-    case "mint-pin": {
-      if (!state.host.chain.canMint || !state.host.chain.mintBadge) {
-        state.modal = "mint-explain";
-        render();
-        return;
-      }
-      const post = state.posts.get(data.id ?? "");
-      if (!post) return;
-      const dry = await state.host.chain.mintBadge({ kind: "pin", event: post, dryRun: true });
-      state.modalData = { id: post.id, fee: dry.feeTfuel };
-      state.modal = "mint-pin";
-      render();
-      return;
-    }
-
-    case "confirm-pin": {
-      const post = state.posts.get(data.id ?? "");
-      if (!post || !state.host.chain.mintBadge) return;
-      const res = await state.host.chain.mintBadge({ kind: "pin", event: post });
-      setStatus(res.ref ? `pinned on theta: ${res.ref}` : "mint was not completed");
-      state.modal = null;
-      render();
-      return;
-    }
-
-    case "dry-run-badge": {
-      const address = value("badge-address");
-      if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return modalError("that is not a theta wallet address.");
-      const me = state.identity;
-      if (!me || !state.host.chain.mintBadge) {
-        state.modal = "mint-explain";
-        render();
-        return;
-      }
-      const template = { kind: NOSTR_KINDS.badgeProof, created_at: Math.floor(Date.now() / 1000), tags: [["d", "wave.post.badge"]], content: address.toLowerCase() };
-      const proof = finalizeEvent(template, me.secretKey) as NostrEvent;
-      const dry = await state.host.chain.mintBadge({ kind: "profile", event: proof, dryRun: true });
-      state.modalData = { fee: dry.feeTfuel, proof };
-      state.modal = "mint-badge-confirm";
-      render();
-      return;
-    }
-
-    case "confirm-badge": {
-      const proof = state.modalData.proof as NostrEvent | undefined;
-      if (!proof || !state.host.chain.mintBadge) return;
-      const res = await state.host.chain.mintBadge({ kind: "profile", event: proof });
-      setStatus(res.ref ? `theta badge minted: ${res.ref}` : "mint was not completed");
-      state.modal = null;
-      render();
-      return;
-    }
-
-    default:
-      return;
+/** Reads the accounts Wave holds for us (dApp host) and makes the current one active. */
+export async function syncHostAccounts(boot = false): Promise<void> {
+  const a = state.host.accounts;
+  if (!a) return;
+  const [cur, list] = await Promise.all([a.current(), a.list()]).catch(() => [null, []] as const);
+  state.settings.accounts = list.map((x) => ({ pubkey: x.pubkey, name: x.name }));
+  if (!cur) {
+    state.identity = null;
+    saveSettings();
+    render();
+    return;
   }
+  if (boot) {
+    state.identity = hostIdentity(cur.pubkey);
+    state.settings.pubkey = cur.pubkey;
+    return;
+  }
+  if (state.identity?.pubkey !== cur.pubkey) activateAccount(hostIdentity(cur.pubkey));
+  else { saveSettings(); render(); }
 }
 
-/** Accept an npub or 64-char hex pubkey and return hex. */
-function resolvePubkey(input: string): string | null {
+export function resolvePubkey(input: string): string | null {
   if (/^[0-9a-f]{64}$/i.test(input)) return input.toLowerCase();
   try {
     const decoded = decode(input.trim());
@@ -1389,7 +856,7 @@ function resolvePubkey(input: string): string | null {
 
 let rssTimer: number | null = null;
 
-async function refreshFeeds(): Promise<void> {
+export async function refreshFeeds(): Promise<void> {
   const feeds = [...state.feeds.values()];
   if (feeds.length === 0) return;
   await Promise.allSettled(
@@ -1415,7 +882,7 @@ async function refreshFeeds(): Promise<void> {
 
 /* ---------- wavey ---------- */
 
-async function askWavey(question?: string): Promise<void> {
+export async function askWavey(question?: string): Promise<void> {
   const input = document.getElementById("wavey-q") as HTMLInputElement | null;
   const q = (question ?? input?.value ?? "").trim();
   if (!q || state.waveyBusy) return;
@@ -1448,7 +915,7 @@ async function askWavey(question?: string): Promise<void> {
   }
 }
 
-function scrollWavey(): void {
+export function scrollWavey(): void {
   const el = document.querySelector(".wv-chat");
   if (el) el.scrollTop = el.scrollHeight;
   (document.getElementById("wavey-q") as HTMLInputElement | null)?.focus();
@@ -1456,7 +923,7 @@ function scrollWavey(): void {
 
 let waveyLoading = false;
 let waveyFresh = false;
-async function ensureWaveyCards(): Promise<void> {
+export async function ensureWaveyCards(): Promise<void> {
   if (waveyLoading || waveyFresh) return;
   // Built-in copy first (checked against Theta at build time), so Wavey works instantly and offline.
   if (!state.waveyCards) state.waveyCards = bundledWaveyCards();
@@ -1676,12 +1143,23 @@ async function muteAuthor(pubkey: string): Promise<void> {
   if (me) {
     const tags = [...state.muted].map((p) => ["p", p]);
     const template = { kind: NOSTR_KINDS.mute, created_at: Math.floor(Date.now() / 1000), tags, content: "" };
-    const ev = finalizeEvent(template, me.secretKey) as NostrEvent;
+    const ev = await signTemplate(template);
     ingestEvent(state, ev);
     await publish(ev);
   }
   setStatus("muted");
   render();
+}
+
+
+/** Shares what actions.ts needs (see appctx.ts). state, pool and threadReturn change, so they're getters. */
+function registerApp(): void {
+  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList });
+  Object.defineProperties(app, {
+    state: { get: () => state },
+    pool: { get: () => pool },
+    threadReturn: { get: () => threadReturn },
+  });
 }
 
 /* ---------- boot ---------- */
@@ -1690,8 +1168,11 @@ async function boot(): Promise<void> {
   const host = mountHost();
   const settings = await loadSettings(host);
   state = createState(host, settings);
+  registerApp();
   pool = new RelayPool(settings.relays);
-  badges = new BadgeVerifier((ref) => host.chain.readCard(ref));
+  // In the dApp, events come pre-checked by Wave and the app has no verifier of its own, so it doesn't
+  // vouch for badges (an embedded event inside a card isn't something Wave checked).
+  badges = new BadgeVerifier((ref) => (host.kind === "wave-dapp" ? Promise.resolve(null) : host.chain.readCard(ref)));
   // Don't wait on the route check (it can take seconds over Tor); the watchdog fills it in.
   void host.network.status().then((n) => {
     const was = state.network.privateReady;

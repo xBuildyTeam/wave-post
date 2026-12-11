@@ -53,7 +53,15 @@ export interface WaveyMessage {
 }
 
 export interface Host {
-  kind: "tauri" | "wave-desktop" | "web";
+  kind: "tauri" | "wave-desktop" | "web" | "wave-dapp";
+  /** Hosts that keep the keys themselves (the Wave dApp host). When set, the app never holds a secret key:
+   *  account windows are the host's and every event is signed by `signer`. */
+  accounts?: {
+    current(): Promise<{ pubkey: string; name: string } | null>;
+    list(): Promise<{ pubkey: string; name: string }[]>;
+    manage(action: "create" | "import" | "backup" | "switch" | "remove"): Promise<boolean>;
+  };
+  signer?: { sign(t: { kind: number; content: string; tags: string[][]; created_at: number }, pow: number): Promise<NostrEvent | null> };
   /** Wavey, the Wave guide. Only Wave desktop answers with an AI (the user's own); the
    *  standalone app shows the bundled how-to topics instead. `guide` is the Wave | Post how-to. */
   wavey?: { ask(messages: WaveyMessage[], guide: string): Promise<{ text?: string; error?: string }> };

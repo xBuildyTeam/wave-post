@@ -37,6 +37,15 @@ export function renderModal(state: State): string {
 
     case "key-new": {
       const adding = !!data.adding;
+      if (state.host.accounts) {
+        // Wave dApp: Wave makes and keeps the key in its own window; this app never sees it.
+        return shell(
+          adding ? "add an account" : "sign in",
+          `<p>on nostr your key is your account. wave keeps it in your system keychain and signs for wave | post, so this app never sees it.</p>
+           <div class="err" id="modal-err"></div>`,
+          `${cancel}<button class="btn ghost" data-action="import-key">use my key</button><button class="btn" data-action="create-key">create an account</button>`,
+        );
+      }
       return shell(
         adding ? "add an account" : "sign in",
         `<p>${adding ? "add another account to this computer, like a news or project account. you can switch between accounts in settings." : "on nostr your key is your account. there's no password and no server account. sign in with a key you already have, or create one here: it's made on this computer and never leaves it."}</p>

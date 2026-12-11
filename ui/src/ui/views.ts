@@ -63,12 +63,12 @@ export function renderSettings(state: State): string {
       <h4>account</h4>
       ${row("npub", npub)}
       ${row("name", me ? authorName(state, me) : "—")}
-      <div class="row"><span class="lbl">key</span><span class="mut">${state.settings.passphraseLock ? "locked with a passphrase (ncryptsec)" : "nsec in the host secret store"}</span></div>
+      <div class="row"><span class="lbl">key</span><span class="mut">${state.host.accounts ? "kept by wave in your system keychain" : state.settings.passphraseLock ? "locked with a passphrase (ncryptsec)" : "nsec in the host secret store"}</span></div>
       <div class="row" style="margin-top:6px;gap:8px">
         <button class="btn small ghost" data-action="modal" data-modal="profile-edit">edit profile</button>
         <button class="btn small ghost" data-action="show-backup">back up key</button>
-        <button class="btn small ghost" data-action="toggle-lock">${state.settings.passphraseLock ? "remove passphrase lock" : "add passphrase lock"}</button>
-        <button class="btn small ghost" data-action="modal" data-modal="mint-badge">theta badge</button>
+        ${state.host.accounts ? "" : `<button class="btn small ghost" data-action="toggle-lock">${state.settings.passphraseLock ? "remove passphrase lock" : "add passphrase lock"}</button>`}
+        ${state.host.kind === "wave-dapp" ? "" : '<button class="btn small ghost" data-action="modal" data-modal="mint-badge">theta badge</button>'}
       </div>
     </div>
 
