@@ -1,5 +1,6 @@
 // HTML rendering. Everything is escaped; posts render as plain text with clickable links
 // that go through host.openExternal (SPEC 3). No remote images or previews anywhere.
+import { CHATS_AVAILABLE, unreadTotal } from "../chats";
 import { WAVE_NEWS_PUBKEY } from "../config";
 import type { Post, State } from "../state";
 import { authorName, isFollowing, selfPubkey, myLikeOf, threadOf } from "../state";
@@ -27,6 +28,7 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
   { view: "foryou", label: "for you", keys: "g h" },
   { view: "following", label: "following", keys: "g f" },
   { view: "mentions", label: "mentions", keys: "g m" },
+  { view: "chats", label: "chats", keys: "g c" },
   { view: "feeds", label: "feeds (rss)", keys: "g r" },
   { view: "profile", label: "profile", keys: "g p" },
   { view: "network", label: "network", keys: "g n" },
@@ -37,9 +39,11 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
 
 export function renderRail(state: State): string {
   const me = selfPubkey(state);
-  const items = NAV.map((item) => {
+  const chatsUnread = unreadTotal(me);
+  const items = NAV.filter((item) => item.view !== "chats" || CHATS_AVAILABLE).map((item) => {
     const on = state.view === item.view ? " on" : "";
-    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
+    const badge = item.view === "chats" && chatsUnread ? `<span class="badge">${chatsUnread}</span>` : "";
+    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${badge}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
   }).join("");
   const name = me
     ? state.profiles.get(me)?.name || (state.settings.pubkey === me ? state.settings.profile?.name : "") || state.settings.accounts.find((a) => a.pubkey === me)?.name || authorName(state, me)
@@ -73,6 +77,7 @@ export function renderHead(state: State): string {
     settings: "settings",
     wavey: "wavey",
     about: "about wave",
+    chats: "private chats",
   };
   const parts: string[] = [];
   if (state.view === "foryou") {

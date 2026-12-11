@@ -1,0 +1,59 @@
+// Private chats screens: the chat list and one chat. Text is escaped; nothing here shows relay or IP addresses.
+import type { State } from "../state";
+import { authorName, selfPubkey } from "../state";
+import { escapeHtml } from "../lib/text";
+import { chatMessages, chatUnread, chatsReady, getChat, listChats, openChat } from "../chats";
+
+const ago = (at: number) => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
+
+function chatTitle(state: State, id: string): string {
+  const c = getChat(id);
+  if (!c) return "chat";
+  if (c.name) return c.name;
+  const me = selfPubkey(state);
+  return c.members.filter((m) => m !== me).map((m) => authorName(state, m)).join(", ");
+}
+
+export function renderChats(state: State): string {
+  const me = selfPubkey(state);
+  if (!me) return `<div class="empty">sign in to use private chats.</div>`;
+  if (!chatsReady()) return `<div class="empty">private chats need your key on this computer (unlock your account first).</div>`;
+  if (openChat && getChat(openChat)) return renderChat(state, openChat);
+  const list = listChats();
+  const top = `<div class="chat-top"><button class="btn small" data-action="modal" data-modal="chat-new">new chat</button><span class="mut">only the people in a chat can read it. messages travel sealed through wave nodes; undelivered ones expire after 7 days.</span></div>`;
+  if (!list.length) return top + `<div class="empty">no chats yet. start one with someone who uses wave | post (up to 8 people).</div>`;
+  return (
+    top +
+    list
+      .map((c) => {
+        const last = chatMessages(c.id).at(-1);
+        const n = chatUnread(c.id, me);
+        return `<button class="chat-row${n ? " unread" : ""}" data-action="open-chat" data-id="${c.id}">
+          <b>${escapeHtml(chatTitle(state, c.id))}</b>${n ? `<span class="badge">${n}</span>` : ""}
+          <span class="mut">${last ? `${escapeHtml(authorName(state, last.from))}: ${escapeHtml(last.body.slice(0, 80))} · ${ago(last.at)}` : `${c.members.length} people · no messages yet`}</span>
+        </button>`;
+      })
+      .join("")
+  );
+}
+
+function renderChat(state: State, id: string): string {
+  const me = selfPubkey(state);
+  const c = getChat(id);
+  if (!c) return "";
+  const msgs = chatMessages(id);
+  const who = c.members.map((m) => (m === me ? "you" : authorName(state, m))).join(", ");
+  const head = `<div class="chat-top"><button class="btn small ghost" data-action="close-chat">← chats</button><b>${escapeHtml(chatTitle(state, id))}</b><span class="mut">${escapeHtml(who)} · private</span></div>`;
+  const body = msgs.length
+    ? msgs
+        .map(
+          (m) => `<div class="chat-msg${m.from === me ? " mine" : ""}"><span class="who">${escapeHtml(m.from === me ? "you" : authorName(state, m.from))} · ${ago(m.at)}</span><div class="txt">${escapeHtml(m.body).replace(/\n/g, "<br />")}</div></div>`,
+        )
+        .join("")
+    : `<div class="empty">no messages yet. say hi.</div>`;
+  const box = `<div class="chat-compose"><textarea id="chat-text" maxlength="2000" rows="2" placeholder="message (enter to send, shift+enter for a new line)"></textarea><button class="btn" data-action="send-chat" data-id="${id}">send</button></div>`;
+  return `${head}<div class="chat-msgs" id="chat-msgs">${body}</div>${box}`;
+}

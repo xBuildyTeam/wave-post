@@ -193,6 +193,17 @@ export function renderModal(state: State): string {
       );
     }
 
+    case "chat-new": {
+      return shell(
+        "new private chat",
+        `<p>only the people in the chat can read it, up to 8 including you. each person needs to have opened wave | post once (that publishes their chat key).</p>
+         <div class="field"><span>chat name (optional)</span><input type="text" id="chat-name" maxlength="60" placeholder="wave team" /></div>
+         <div class="field"><span>people (npub, one per line)</span><textarea id="chat-members" rows="4" spellcheck="false" placeholder="npub1…"></textarea></div>
+         <div class="err" id="modal-err"></div>`,
+        `${cancel}<button class="btn" data-action="create-chat">start chat</button>`,
+      );
+    }
+
     case "mint-explain": {
       return shell(
         "wave badges",

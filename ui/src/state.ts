@@ -23,7 +23,7 @@ import { homeFeed, followingFeed, mentionFeed, authorFeed, sortByNewest, buildWe
 import type { VerifiedBadge } from "./lib/badge";
 import type { FeedItem } from "./lib/rss";
 
-export type View = "global" | "foryou" | "following" | "thread" | "mentions" | "feeds" | "profile" | "network" | "settings" | "wavey" | "about";
+export type View = "global" | "foryou" | "following" | "thread" | "mentions" | "feeds" | "profile" | "network" | "settings" | "wavey" | "about" | "chats";
 
 export interface Post extends NostrEvent {
   pow: number;

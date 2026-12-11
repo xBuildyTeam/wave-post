@@ -1,0 +1,327 @@
+// Private chats: the glue between the chat ledger (lib/chat) and the app. Chats live only on members' devices;
+// sealed drop-offs travel through Wave nodes (onion relays). New messages arrive on the live subscription and a
+// 45-second check, so a chat never waits for a restart or a page change to show what came in.
+import type { NostrEvent } from "./host/types";
+import type { State } from "./state";
+import { selfPubkey, authorName } from "./state";
+import { NOSTR_KINDS } from "./config";
+import { isVerifiedEvent } from "./lib/events";
+import { chatKeyContent, chatKeysFrom, CHAT_KEY_D, hexToBytes, bytesToHex, newChatId, newChatKey, parseChatKeyContent, watchMailboxes, type ChatKeys, type PublicChatKey } from "./lib/chat/crypto";
+import { addMsg, heads, makeMsg, missing, notBehind, MAX_MEMBERS, MAX_TEXT, unreadCount, ordered, type Chat, type ChatMsg } from "./lib/chat/ledger";
+import { DROP_KIND, deleteDrop, inviteDrop, msgDrop, openInviteDrop, openMsgDrop, watchInviteMailboxes } from "./lib/chat/drops";
+
+type Filter = Record<string, unknown>;
+interface PoolLike {
+  fetch(filters: Filter[], opts?: { timeoutMs?: number; onEvent?: (e: NostrEvent) => void }): Promise<NostrEvent[]>;
+  publish(event: NostrEvent, only?: readonly string[]): Promise<Array<{ ok: boolean }>>;
+}
+export interface ChatCtx {
+  state(): State;
+  pool(): PoolLike;
+  secret(): Uint8Array | null;
+  sign(t: { kind: number; content: string; tags: string[][]; created_at: number }): Promise<NostrEvent>;
+  repaint(): void;
+  status(text: string): void;
+  /** live subscription changed (new chat, new day): restart it */
+  relive(): void;
+  resolve(input: string): string | null;
+}
+
+export const CHATS_AVAILABLE = true;
+export { DROP_KIND };
+
+let ctx: ChatCtx | null = null;
+let owner = "";
+let myKeys: ChatKeys | null = null;
+const chats = new Map<string, Chat>();
+const keys = new Map<string, Uint8Array>();
+const boxes = new Map<string, string>(); // mailbox -> chat id ("" = my invites)
+const handled = new Set<string>();
+let boxDay = 0;
+let pollTimer: number | null = null;
+let lastPoll = 0;
+export let openChat: string | null = null;
+
+const now = () => Math.floor(Date.now() / 1000);
+const storeKey = (pk: string) => `chats-v1-${pk}`;
+const secretKey = (id: string) => `chat-${id}`;
+const nodes = (s: State) => {
+  const onion = s.settings.relays.filter((r) => /\.onion(:\d+)?(\/|$)/.test(r));
+  return onion.length ? onion : s.settings.relays; // no node configured yet: any relay (still sealed, sender hidden)
+};
+
+export function initChats(c: ChatCtx): void {
+  ctx = c;
+}
+
+function rebuildBoxes(): void {
+  boxes.clear();
+  const t = now();
+  boxDay = Math.floor(t / 86400);
+  if (myKeys) for (const b of watchInviteMailboxes(myKeys.ecdhPublic, t)) boxes.set(b, "");
+  for (const [id, k] of keys) for (const b of watchMailboxes(k, t)) boxes.set(b, id);
+}
+
+async function save(): Promise<void> {
+  if (!ctx || !owner) return;
+  const list = [...chats.values()];
+  await ctx.state().host.store.set(storeKey(owner), { v: 1, chats: list });
+}
+
+/** Loads this account's chats (call after sign-in or an account switch). */
+export async function loadChats(): Promise<void> {
+  if (!ctx) return;
+  const s = ctx.state();
+  const me = selfPubkey(s);
+  const sk = ctx.secret();
+  chats.clear();
+  keys.clear();
+  handled.clear();
+  openChat = null;
+  owner = me ?? "";
+  myKeys = sk && sk.length === 32 ? chatKeysFrom(sk) : null;
+  if (!me) return rebuildBoxes();
+  const stored = await s.host.store.get<{ v: 1; chats: Chat[] }>(storeKey(me)).catch(() => null);
+  for (const c of stored?.chats ?? []) {
+    const k = await s.host.secrets.get(secretKey(c.id)).catch(() => null);
+    if (!k || !/^[0-9a-f]{64}$/.test(k)) continue;
+    chats.set(c.id, c);
+    keys.set(c.id, hexToBytes(k));
+  }
+  rebuildBoxes();
+}
+
+/** Filters for drop-offs addressed to this device's chats and invites. */
+export function chatFilters(since: number): Filter[] {
+  if (Math.floor(now() / 86400) !== boxDay) rebuildBoxes();
+  const list = [...boxes.keys()];
+  return list.length ? [{ kinds: [DROP_KIND], "#m": list, since }] : [];
+}
+
+/** Publishes this account's chat key once, so people can start chats with you. */
+export async function publishChatKey(): Promise<void> {
+  if (!ctx || !myKeys) return;
+  const s = ctx.state();
+  const me = selfPubkey(s);
+  if (!me) return;
+  const flag = `chatkey-published-${me}`;
+  if (await s.host.store.get<boolean>(flag).catch(() => false)) return;
+  const ev = await ctx.sign({ kind: NOSTR_KINDS.badgeProof, created_at: now(), tags: [["d", CHAT_KEY_D], ["client", "wave-post"]], content: chatKeyContent(myKeys) });
+  const ok = (await ctx.pool().publish(ev)).filter((r) => r.ok).length;
+  if (ok > 0) await s.host.store.set(flag, true);
+}
+
+async function fetchChatKeys(pubkeys: string[]): Promise<Map<string, PublicChatKey>> {
+  const out = new Map<string, PublicChatKey>();
+  if (!ctx) return out;
+  const evs = await ctx.pool().fetch([{ kinds: [NOSTR_KINDS.badgeProof], authors: pubkeys, "#d": [CHAT_KEY_D] }], { timeoutMs: 9000 }).catch(() => []);
+  const newest = new Map<string, NostrEvent>();
+  for (const e of evs) if (isVerifiedEvent(e) && (!newest.has(e.pubkey) || (newest.get(e.pubkey) as NostrEvent).created_at < e.created_at)) newest.set(e.pubkey, e);
+  for (const [pk, e] of newest) {
+    const k = parseChatKeyContent(e.content);
+    if (k) out.set(pk, k);
+  }
+  return out;
+}
+
+async function drop(ev: NostrEvent): Promise<boolean> {
+  if (!ctx) return false;
+  const ok = (await ctx.pool().publish(ev, nodes(ctx.state()))).filter((r) => r.ok).length;
+  return ok > 0;
+}
+
+/** Starts a chat. members: npubs or hex keys (not including you). Returns the chat id or an error text. */
+export async function createChat(name: string, memberInputs: string[]): Promise<{ id?: string; error?: string }> {
+  if (!ctx) return { error: "not ready" };
+  const s = ctx.state();
+  const me = selfPubkey(s);
+  const sk = ctx.secret();
+  if (!me || !sk || sk.length !== 32 || !myKeys) return { error: "sign in first" };
+  const others = [...new Set(memberInputs.map((x) => ctx!.resolve(x.trim())).filter((x): x is string => !!x && x !== me))];
+  if (!others.length) return { error: "add at least one person (npub)" };
+  if (others.length + 1 > MAX_MEMBERS) return { error: `chats are up to ${MAX_MEMBERS} people` };
+  ctx.status("looking up chat keys…");
+  const found = await fetchChatKeys(others);
+  const missingKeys = others.filter((o) => !found.has(o));
+  if (missingKeys.length) return { error: `${missingKeys.map((p) => authorName(s, p)).join(", ")} can't get private chats yet (they need to open wave | post once)` };
+  const id = newChatId();
+  const key = newChatKey();
+  const meta = { id, name: name.trim().slice(0, 60), members: [me, ...others].sort(), creator: me, createdAt: now() };
+  const chat: Chat = { ...meta, msgs: {}, readAt: now() };
+  chats.set(id, chat);
+  keys.set(id, key);
+  await s.host.secrets.set(secretKey(id), bytesToHex(key));
+  await save();
+  rebuildBoxes();
+  ctx.relive();
+  let sent = 0;
+  for (const o of others) if (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk))) sent++;
+  ctx.status(sent === others.length ? "chat started" : `chat started; ${others.length - sent} invite(s) didn't reach a node yet`);
+  return { id };
+}
+
+export async function sendChat(id: string, text: string): Promise<boolean> {
+  if (!ctx) return false;
+  const chat = chats.get(id);
+  const key = keys.get(id);
+  const sk = ctx.secret();
+  const me = selfPubkey(ctx.state());
+  const body = text.trim().slice(0, MAX_TEXT);
+  if (!chat || !key || !sk || !me || !body) return false;
+  const m = makeMsg({ t: "msg", chat: id, from: me, body, prev: heads(chat) }, sk);
+  addMsg(chat, m);
+  chat.readAt = Math.max(chat.readAt, m.at);
+  await save();
+  ctx.repaint();
+  const ok = await drop(msgDrop(key, m, chat.members.length === 2));
+  if (!ok) {
+    chat.unsent = [...new Set([...(chat.unsent ?? []), m.id])];
+    await save();
+    ctx.status("message saved here; no wave node took it yet. it resends automatically");
+  } else ctx.status("");
+  return ok;
+}
+
+async function sendControl(chat: Chat, t: "need" | "heads", body: string): Promise<void> {
+  if (!ctx) return;
+  const key = keys.get(chat.id);
+  const sk = ctx.secret();
+  const me = selfPubkey(ctx.state());
+  if (!key || !sk || !me) return;
+  // Control messages aren't part of the text chain (prev = []), so they never show as gaps.
+  await drop(msgDrop(key, makeMsg({ t, chat: chat.id, from: me, body, prev: [] }, sk), false));
+}
+
+/** Handles a drop-off from a relay. Returns true when something new showed up. */
+export async function handleDrop(ev: NostrEvent): Promise<boolean> {
+  if (!ctx || handled.has(ev.id) || ev.kind !== DROP_KIND || !isVerifiedEvent(ev)) return false;
+  handled.add(ev.id);
+  const box = ev.tags.find((t) => t[0] === "m")?.[1] ?? "";
+  if (!boxes.has(box)) return false;
+  const s = ctx.state();
+  const me = selfPubkey(s);
+  if (!me) return false;
+  const chatId = boxes.get(box) as string;
+  if (chatId === "") {
+    if (!myKeys) return false;
+    const inv = openInviteDrop(ev, myKeys, me);
+    if (!inv || chats.has(inv.meta.id)) return false;
+    chats.set(inv.meta.id, { ...inv.meta, msgs: {}, readAt: 0 });
+    keys.set(inv.meta.id, inv.chatKey);
+    await s.host.secrets.set(secretKey(inv.meta.id), bytesToHex(inv.chatKey));
+    await save();
+    rebuildBoxes();
+    ctx.relive();
+    ctx.status(`${authorName(s, inv.meta.creator)} added you to a private chat`);
+    ctx.repaint();
+    // Pull anything already sent in it.
+    void pollChats(7 * 86400);
+    return true;
+  }
+  const chat = chats.get(chatId);
+  const key = keys.get(chatId);
+  if (!chat || !key) return false;
+  const got = openMsgDrop(key, chat, ev);
+  if (!got) return false;
+  const m = got.msg;
+  if (m.t === "need") {
+    // Someone is missing messages: resend the ones I wrote (each member covers their own).
+    let ids: string[] = [];
+    try { ids = (JSON.parse(m.body) as string[]).filter((x) => typeof x === "string").slice(0, 200); } catch { /* bad body */ }
+    for (const id of ids) {
+      const mine = chat.msgs[id];
+      if (mine && mine.from === me) await drop(msgDrop(key, mine, false));
+    }
+    return false;
+  }
+  if (m.t === "heads") {
+    if (m.from === me) return false;
+    let theirs: string[] = [];
+    try { theirs = (JSON.parse(m.body) as string[]).filter((x) => /^[0-9a-f]{64}$/.test(x)).slice(0, 16); } catch { /* bad body */ }
+    for (const mine of notBehind(chat, theirs).filter((x) => x.from === me)) await drop(msgDrop(key, mine, false));
+    return false;
+  }
+  const isNew = addMsg(chat, m);
+  if (got.deleteKey && m.from !== me) void ctx.pool().publish(deleteDrop(ev.id, got.deleteKey), nodes(s)); // delivered: remove it from the node
+  if (!isNew) return false;
+  if (openChat === chatId && document.visibilityState === "visible") chat.readAt = Math.max(chat.readAt, m.at);
+  await save();
+  ctx.repaint();
+  return true;
+}
+
+/** Messages that didn't reach a node: try again (each check, and after loading). */
+async function resendUnsent(): Promise<void> {
+  for (const chat of chats.values()) {
+    if (!chat.unsent?.length) continue;
+    const key = keys.get(chat.id);
+    if (!key) continue;
+    const left: string[] = [];
+    for (const id of chat.unsent) {
+      const m = chat.msgs[id];
+      if (m && !(await drop(msgDrop(key, m, chat.members.length === 2)))) left.push(id);
+    }
+    chat.unsent = left;
+    await save();
+  }
+}
+
+/** After loading: tell the others where this device is (once a day per chat) and ask for gaps. */
+export async function afterLoad(): Promise<void> {
+  for (const chat of chats.values()) {
+    const gaps = missing(chat);
+    if (gaps.length) await sendControl(chat, "need", JSON.stringify(gaps.slice(0, 200)));
+    if (!chat.lastHeadsAt || now() - chat.lastHeadsAt > 86400) {
+      await sendControl(chat, "heads", JSON.stringify(heads(chat)));
+      chat.lastHeadsAt = now();
+    }
+  }
+  await save();
+}
+
+/** The fallback check: catches anything the live subscription missed (relay reconnects, sleep). */
+export async function pollChats(windowSeconds = 0): Promise<void> {
+  if (!ctx || !boxes.size) return;
+  await resendUnsent();
+  const since = windowSeconds ? now() - windowSeconds : Math.max(now() - 7 * 86400, lastPoll - 120);
+  lastPoll = now();
+  const filters = chatFilters(since);
+  if (!filters.length) return;
+  const evs = await ctx.pool().fetch(filters, { timeoutMs: 8000 }).catch(() => []);
+  for (const e of evs) await handleDrop(e);
+}
+
+export function startChatPoll(): void {
+  if (pollTimer !== null) return;
+  pollTimer = window.setInterval(() => {
+    if (Math.floor(now() / 86400) !== boxDay) {
+      rebuildBoxes();
+      ctx?.relive();
+    }
+    void pollChats();
+  }, 45_000);
+}
+
+export function setOpenChat(id: string | null): void {
+  openChat = id;
+  const chat = id ? chats.get(id) : null;
+  if (chat) {
+    const newest = ordered(chat).at(-1);
+    chat.readAt = Math.max(chat.readAt, newest?.at ?? 0, now());
+    void save();
+  }
+}
+
+export const listChats = (): Chat[] =>
+  [...chats.values()].sort((a, b) => (ordered(b).at(-1)?.at ?? b.createdAt) - (ordered(a).at(-1)?.at ?? a.createdAt));
+export const getChat = (id: string): Chat | undefined => chats.get(id);
+export const chatMessages = (id: string): ChatMsg[] => (chats.has(id) ? ordered(chats.get(id) as Chat) : []);
+export const chatUnread = (id: string, me: string): number => (chats.has(id) ? unreadCount(chats.get(id) as Chat, me) : 0);
+export function unreadTotal(me: string | null): number {
+  if (!me) return 0;
+  let n = 0;
+  for (const c of chats.values()) n += unreadCount(c, me);
+  return n;
+}
+export const chatsReady = (): boolean => !!myKeys;
+export const chatOwner = (): string => owner;

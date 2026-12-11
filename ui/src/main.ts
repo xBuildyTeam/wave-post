@@ -4,6 +4,8 @@
 import "./styles.css";
 import type { Host, NostrEvent } from "./host/types";
 import { createWebHost } from "./host/web";
+import { setOpenChat, sendChat, createChat, openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
+import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
 import {
@@ -148,6 +150,7 @@ function render(): void {
   else if (view === "settings") body = renderSettings(state);
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
+  else if (view === "chats") body = renderChats(state);
   else if (view === "thread") body = renderThread(state);
   else if (view === "about") body = renderAbout();
   else {
@@ -203,7 +206,10 @@ function render(): void {
     if (list) list.scrollTop = viewMemory.get(view)?.top ?? 0;
     kept.scroll.delete("#list");
   }
+  const listChanged = parts["#list"] !== lastParts["#list"];
   lastParts = { ...parts, view };
+  // An open chat follows new messages as they arrive (unless you've scrolled up to read).
+  if (view === "chats" && openChat && listChanged) requestAnimationFrame(() => scrollChatToEnd(false));
   const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
   if (ta && ta.value !== composer) ta.value = composer;
   if (ta && kept.focusId === "composer-text" && document.activeElement !== ta) {
@@ -407,6 +413,7 @@ async function connectAndLoad(): Promise<void> {
   }
   state.loading = true;
   render();
+  if (CHATS_AVAILABLE && chatOwner() !== (selfPubkey(state) ?? "")) await loadChats();
   pool.setRelays(currentRelays());
   // No connect-first step: each relay is queried the moment it connects.
   const statusTicker = window.setInterval(() => {
@@ -427,14 +434,15 @@ async function connectAndLoad(): Promise<void> {
   const mine = [...new Set([me, ...state.settings.accounts.map((a) => a.pubkey)].filter(Boolean))] as string[];
   if (mine.length) filters.push({ kinds: [NOSTR_KINDS.profile], authors: mine, limit: mine.length * 2 });
   if (WAVE_NEWS_PUBKEY) filters.push({ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.profile], authors: [WAVE_NEWS_PUBKEY], limit: 50 });
+  filters.push(...(chatFilters(Math.floor(Date.now() / 1000) - 7 * 86400) as Filter[]));
   const events = await pool.fetch(filters, {
     timeoutMs: 7000,
     onEvent: (ev) => {
-      if (ingestEvent(state, ev)) scheduleRepaint();
+      if (take(ev)) scheduleRepaint();
     },
   });
   window.clearInterval(statusTicker);
-  for (const ev of events) ingestEvent(state, ev);
+  for (const ev of events) take(ev);
   recompute(state);
   bumpData();
   scheduleCacheSave();
@@ -444,6 +452,20 @@ async function connectAndLoad(): Promise<void> {
   void verifyBadges();
   void loadEngagement();
   startLive();
+  if (CHATS_AVAILABLE) {
+    void publishChatKey().catch(() => undefined);
+    void afterLoad().catch(() => undefined);
+    startChatPoll();
+  }
+}
+
+/** Every event from a relay goes through here: chat drop-offs to the chat ledger, the rest to the feed. */
+function take(ev: NostrEvent): boolean {
+  if (ev && ev.kind === DROP_KIND) {
+    void handleDrop(ev).then((fresh) => { if (fresh) { scheduleStatusWrite(); scheduleRepaint(); } });
+    return false;
+  }
+  return ingestEvent(state, ev);
 }
 
 /** New posts, likes and profile changes stream in while the app is open. */
@@ -454,9 +476,10 @@ function startLive(): void {
     { kinds: [NOSTR_KINDS.post, NOSTR_KINDS.reaction, NOSTR_KINDS.profile], since },
   ];
   if (me) filters.push({ kinds: [NOSTR_KINDS.follows, NOSTR_KINDS.mute], authors: [me], since });
+  filters.push(...(chatFilters(since) as Filter[]));
   let pendingRecompute: number | null = null;
   pool.live(filters, (ev) => {
-    if (!ingestEvent(state, ev)) return;
+    if (!take(ev)) return;
     if (pendingRecompute === null) {
       pendingRecompute = window.setTimeout(() => {
         pendingRecompute = null;
@@ -476,6 +499,14 @@ function releasePointer(): void {
     renderPending = false;
     render();
   }
+}
+
+/** Keeps an open chat scrolled to the newest message when you're already near the bottom. */
+let chatStick = true;
+function scrollChatToEnd(force = true): void {
+  const list = root?.querySelector("#list");
+  if (!list) return;
+  if (force || chatStick) list.scrollTop = list.scrollHeight;
 }
 
 /* ---------- local cache: the last feed shows instantly on the next start ---------- */
@@ -552,6 +583,7 @@ function scheduleStatusWrite(): void {
     const following = posts.filter((p) => state.follows.has(p.pubkey) && !state.read.has(p.id)).sort((a, b) => b.created_at - a.created_at);
     const status = {
       unread_mentions: mentions,
+      unread_chats: unreadTotal(selfPubkey(state)),
       new_following: following.length,
       latest: following.slice(0, 5).map((p) => ({ author: authorName(state, p.pubkey), text: p.content.slice(0, 140), at: p.created_at })),
       drafts: state.agentDrafts.length,
@@ -870,6 +902,40 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
     case "refresh":
       if (!state.loading) void connectAndLoad();
       return;
+
+    case "open-chat":
+      setOpenChat(data.id ?? null);
+      render();
+      scrollChatToEnd();
+      scheduleStatusWrite();
+      return;
+
+    case "close-chat":
+      setOpenChat(null);
+      render();
+      return;
+
+    case "send-chat": {
+      const text = value("chat-text");
+      if (!text || !data.id) return;
+      const ta = document.getElementById("chat-text") as HTMLTextAreaElement | null;
+      if (ta) ta.value = "";
+      await sendChat(data.id, text);
+      render();
+      scrollChatToEnd();
+      return;
+    }
+
+    case "create-chat": {
+      const members = value("chat-members").split(/[\s,]+/).filter(Boolean);
+      const r = await createChat(value("chat-name"), members);
+      if (r.error) return modalError(r.error);
+      state.modal = null;
+      state.view = "chats";
+      setOpenChat(r.id ?? null);
+      render();
+      return;
+    }
 
     case "global-scope":
       state.settings.globalScope = data.scope === "wave" ? "wave" : "all";
@@ -1567,6 +1633,11 @@ function onKeyDown(ev: KeyboardEvent): void {
         void post(composer);
       }
     }
+    if (target?.id === "chat-text" && ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      const button = document.querySelector('[data-action="send-chat"]');
+      if (button instanceof HTMLElement) void handleAction("send-chat", button);
+    }
     if (target?.id === "wavey-q" && ev.key === "Enter") {
       ev.preventDefault();
       void askWavey();
@@ -1587,7 +1658,7 @@ function onKeyDown(ev: KeyboardEvent): void {
 
   if (gPressed) {
     gPressed = false;
-    const map: Record<string, State["view"]> = { g: "global", e: "global", h: "foryou", f: "following", m: "mentions", r: "feeds", p: "profile", n: "network" };
+    const map: Record<string, State["view"]> = { g: "global", e: "global", h: "foryou", f: "following", m: "mentions", c: "chats", r: "feeds", p: "profile", n: "network" };
     const view = map[ev.key];
     if (view) {
       state.view = view;
@@ -1690,6 +1761,20 @@ async function boot(): Promise<void> {
   const host = mountHost();
   const settings = await loadSettings(host);
   state = createState(host, settings);
+  initChats({
+    state: () => state,
+    pool: () => pool,
+    secret: () => (state.identity?.secretKey?.length === 32 ? state.identity.secretKey : null),
+    sign: async (t) => {
+      const me = state.identity;
+      if (!me) throw new Error("sign in first");
+      return finalizeEvent(t, me.secretKey) as NostrEvent;
+    },
+    repaint: () => { scheduleStatusWrite(); scheduleRepaint(); },
+    status: (t) => { setStatus(t); render(); },
+    relive: () => { if (!state.loading) startLive(); },
+    resolve: (x) => resolvePubkey(x),
+  });
   pool = new RelayPool(settings.relays);
   badges = new BadgeVerifier((ref) => host.chain.readCard(ref));
   // Don't wait on the route check (it can take seconds over Tor); the watchdog fills it in.
@@ -1735,6 +1820,14 @@ async function boot(): Promise<void> {
     }, 0);
   });
   window.addEventListener("blur", releasePointer);
+  root.addEventListener(
+    "scroll",
+    (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el.id === "list" && state.view === "chats") chatStick = el.scrollTop + el.clientHeight > el.scrollHeight - 120;
+    },
+    true,
+  );
   root.addEventListener(
     "scroll",
     (ev) => {
