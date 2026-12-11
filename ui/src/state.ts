@@ -7,6 +7,7 @@ import type { Identity } from "./lib/keys";
 import {
   followListOf,
   isVerifiedEvent,
+  isEventShape,
   muteListOf,
   parseProfile,
   pinAnnouncementsOf,
@@ -22,7 +23,7 @@ import { homeFeed, followingFeed, mentionFeed, authorFeed, sortByNewest, buildWe
 import type { VerifiedBadge } from "./lib/badge";
 import type { FeedItem } from "./lib/rss";
 
-export type View = "global" | "foryou" | "following" | "thread" | "mentions" | "feeds" | "profile" | "network" | "settings" | "wavey";
+export type View = "global" | "foryou" | "following" | "thread" | "mentions" | "feeds" | "profile" | "network" | "settings" | "wavey" | "about";
 
 export interface Post extends NostrEvent {
   pow: number;
@@ -62,6 +63,8 @@ export interface State {
   reactions: Map<string, { post: string; author: string; pubkey: string; at: number }>;
   /** Thread view: the post it is opened on. */
   thread: string | null;
+  /** Drafts left by an agent on this computer (wave-post mcp), waiting for the user. */
+  agentDrafts: Array<{ id: string; text: string; reply_to: string | null; at: number }>;
   /** "why am I seeing this" for For You posts. */
   why: Map<string, string>;
   relayStatus: Map<string, boolean>;
@@ -107,6 +110,7 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     reactions: new Map(),
     thread: null,
     why: new Map(),
+    agentDrafts: [],
     relayStatus: new Map(settings.relays.map((r) => [r, false] as [string, boolean])),
     waveyChat: [],
     waveyCards: null,
@@ -133,9 +137,9 @@ export function selfPubkey(state: State): string | null {
 }
 
 /** Add one event. Returns true when it was new and accepted (signature checked first). */
-export function ingestEvent(state: State, raw: unknown): boolean {
-  if (!isVerifiedEvent(raw)) return false;
-  const ev = raw;
+export function ingestEvent(state: State, raw: unknown, alreadyVerified = false): boolean {
+  if (!(alreadyVerified ? isEventShape(raw) : isVerifiedEvent(raw))) return false;
+  const ev = raw as NostrEvent;
   const me = selfPubkey(state);
 
   switch (ev.kind) {
@@ -256,8 +260,12 @@ export function viewPosts(state: State): Post[] {
   switch (state.view) {
     case "foryou": {
       const liked = myLikedPosts(state);
+      // Until you've liked something, start from your circle plus posts other people liked.
+      const circle = homeFeed(all, ctx);
+      // (strangers' posts still have to pass the spam rules, like in Global).
+      const pool = liked.length ? circle : [...new Set([...circle, ...all.filter((p) => !state.muted.has(p.pubkey) && !state.blocked.has(p.pubkey))])];
       const ranked = rankForYou({
-        candidates: homeFeed(all, ctx).filter((p) => !p.isReply && p.pubkey !== me),
+        candidates: pool.filter((p) => !p.isReply && p.pubkey !== me),
         liked,
         likes: state.likes,
         follows: state.follows,
@@ -270,8 +278,17 @@ export function viewPosts(state: State): Post[] {
       return sortByNewest(followingFeed(all, ctx));
     case "mentions":
       return sortByNewest(mentionFeed(all, me));
-    case "global":
-      return sortByNewest(all.filter((p) => !state.muted.has(p.pubkey) && !state.blocked.has(p.pubkey)));
+    case "global": {
+      const waveOnly = state.settings.globalScope === "wave";
+      return sortByNewest(
+        all.filter(
+          (p) =>
+            !state.muted.has(p.pubkey) &&
+            !state.blocked.has(p.pubkey) &&
+            (!waveOnly || isWavePost(p) || (!!WAVE_NEWS_PUBKEY && p.pubkey === WAVE_NEWS_PUBKEY)),
+        ),
+      );
+    }
     case "profile":
       return sortByNewest(authorFeed(all, state.profilePubkey ?? me ?? ""));
     default:
@@ -290,7 +307,7 @@ export function visiblePosts(state: State): Post[] {
         (state.profiles.get(p.pubkey)?.name ?? "").toLowerCase().includes(q),
     );
   }
-  const everyone = state.view === "global";
+  const everyone = state.view === "global" || (state.view === "foryou" && myLikedPosts(state).length === 0);
   const { visible, hidden } = filterPosts(posts, spamContext(state, everyone, posts));
   state.hidden = new Map(hidden.map((h) => [h.post.id, h.reasons] as [string, string[]]));
   return visible;
@@ -388,4 +405,32 @@ export function threadOf(state: State, id: string): { ancestors: Post[]; focus: 
   };
   if (focus) walk(focus.id, 1);
   return { ancestors, focus, replies };
+}
+
+/** Posts made with Wave | Post carry ["client","wave-post"]. */
+export function isWavePost(ev: NostrEvent): boolean {
+  return ev.tags.some((t) => t[0] === "client" && t[1] === "wave-post");
+}
+
+/** Relays an account publishes to, or undefined for all of them. */
+export function postRelays(state: State, pubkey: string, waveRelay: string): string[] | undefined {
+  const pref = state.settings.postTo?.[pubkey];
+  if (!pref || pref.mode === "all") return undefined;
+  if (pref.mode === "wave") return [waveRelay];
+  return pref.relays?.length ? pref.relays : undefined;
+}
+
+/** What gets saved on this computer so the next start shows posts instantly. */
+export function cacheSnapshot(state: State): NostrEvent[] {
+  const strip = (e: NostrEvent): NostrEvent => ({ id: e.id, pubkey: e.pubkey, created_at: e.created_at, kind: e.kind, tags: e.tags, content: e.content, sig: e.sig });
+  const posts = [...state.posts.values()].sort((a, b) => b.created_at - a.created_at).slice(0, 500);
+  const keep = new Set(posts.map((p) => p.pubkey));
+  const me = selfPubkey(state);
+  if (me) keep.add(me);
+  for (const k of state.follows) keep.add(k);
+  const out: NostrEvent[] = posts.map(strip);
+  for (const [k, e] of state.profileEvents) if (keep.has(k)) out.push(strip(e));
+  for (const [k, e] of state.followEvents) if (k === me || state.follows.has(k)) out.push(strip(e));
+  for (const [k, e] of state.muteEvents) if (k === me || state.settings.blocklists.includes(k)) out.push(strip(e));
+  return out;
 }

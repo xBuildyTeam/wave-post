@@ -9,6 +9,7 @@ import type { State } from "../state";
 import type { CardInfo } from "../host/types";
 import { escapeHtml } from "../lib/text";
 import { WAVEY_LISTING_REF, WAVE_OFFICIAL_SIGNER } from "../config";
+import bundled from "../guide/wavey-cards.json";
 
 export interface Source {
   title: string;
@@ -60,6 +61,12 @@ const CACHE_KEY = "wavey-cards";
 const WEEK = 7 * 24 * 3600 * 1000;
 
 /** Reads Wavey's listing and knowledge cards from Theta, keeping only verified official cards. */
+/** Wavey's cards as checked against Theta when this build was made (scripts/snapshot-wavey.mjs). */
+export function bundledWaveyCards(): Source[] {
+  const data = bundled as { cards: Array<{ ref: string; text: string }> };
+  return data.cards.map((c) => parseCardText(c.text, c.ref)).filter((s): s is Source => !!s);
+}
+
 export async function loadWaveyCards(read: Reader, store: Store, force = false): Promise<Source[]> {
   if (!force) {
     const cached = await store.get<{ listing: string; at: number; cards: Source[] }>(CACHE_KEY).catch(() => null);

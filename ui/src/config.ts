@@ -80,6 +80,10 @@ export interface Settings {
   showEveryone: boolean;
   /** For You ignores your likes from before this time (reset my feed). */
   forYouSince?: number;
+  /** Where each account posts: all relays, Wave relay only, or a picked list. Keyed by pubkey. */
+  postTo?: Record<string, { mode: "all" | "wave" | "some"; relays?: string[] }>;
+  /** Global shows all of Nostr or only posts made with Wave | Post. */
+  globalScope?: "all" | "wave";
   passphraseLock: boolean;
   blocklists: string[];
   feeds: RssFeedConfig[];

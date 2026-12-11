@@ -4,6 +4,13 @@ import type { NostrEvent } from "../host/types";
 import { NOSTR_KINDS } from "../config";
 
 /** Structural check plus a real signature check. Anything else is dropped. */
+/** Shape check only, for events this app already verified before saving them locally. */
+export function isEventShape(ev: unknown): ev is NostrEvent {
+  if (!ev || typeof ev !== "object") return false;
+  const e = ev as Partial<NostrEvent>;
+  return typeof e.id === "string" && typeof e.pubkey === "string" && typeof e.sig === "string" && typeof e.kind === "number" && typeof e.created_at === "number" && typeof e.content === "string" && Array.isArray(e.tags);
+}
+
 export function isVerifiedEvent(ev: unknown): ev is NostrEvent {
   if (!ev || typeof ev !== "object") return false;
   const e = ev as Partial<NostrEvent>;

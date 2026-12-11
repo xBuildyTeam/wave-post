@@ -4,6 +4,7 @@
 // goes through a local SOCKS5 proxy (arti or Tor), and nothing on screen ever shows an IP.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod mcp;
 mod chain;
 mod fetch;
 mod net;
@@ -145,6 +146,11 @@ async fn chain_read_card(net: State<'_, NetState>, r#ref: String) -> CmdResult<O
 }
 
 fn main() {
+    // `wave-post mcp`: local agent connection over stdio, no window.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        mcp::run();
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

@@ -19,6 +19,8 @@ import {
   authorName,
   type State,
   myLikeOf,
+  postRelays,
+  cacheSnapshot,
   threadOf,
 } from "./state";
 import { RelayPool } from "./lib/relays";
@@ -36,7 +38,8 @@ import { applyTheme } from "./lib/theme";
 import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
 import { renderModal } from "./ui/modals";
-import { renderThread } from "./ui/render";
+import { renderThread, renderAbout } from "./ui/render";
+import { bundledWaveyCards } from "./ui/wavey";
 import { renderWavey, answerFromSources, contextFor, loadWaveyCards, allSources } from "./ui/wavey";
 import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
@@ -101,6 +104,7 @@ function render(): void {
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
   else if (view === "thread") body = renderThread(state);
+  else if (view === "about") body = renderAbout();
   else {
     const posts = visiblePosts(state);
     body = posts.length
@@ -221,6 +225,7 @@ function emptyText(view: State["view"]): string {
   if (view === "following") return "no posts yet. follow people from a profile, or open global.";
   if (view === "foryou") return "nothing ranked yet. like a few posts in global or following (👍 or l) and for you learns what you like.";
   if (view === "mentions") return "no mentions yet.";
+  if (view === "global" && state.settings.globalScope === "wave") return "no posts made with wave | post yet. switch to all nostr to see everything.";
   if (view === "global") return "nothing yet. global only shows what the relays return.";
   if (view === "profile") return "no posts here yet.";
   return "no posts yet. this is a web of trust: follow a few people and their posts appear here.<br />press <b>n</b> to write the first one.";
@@ -355,9 +360,11 @@ async function connectAndLoad(): Promise<void> {
   state.loading = true;
   render();
   pool.setRelays(currentRelays());
-  await pool.warmup(6000);
-  relayStatusRefresh();
-  render();
+  // No connect-first step: each relay is queried the moment it connects.
+  const statusTicker = window.setInterval(() => {
+    relayStatusRefresh();
+    scheduleRepaint();
+  }, 700);
 
   const me = selfPubkey(state);
   const filters: Filter[] = [
@@ -370,18 +377,103 @@ async function connectAndLoad(): Promise<void> {
   if (me) filters.push({ kinds: [NOSTR_KINDS.post], authors: [me], limit: 100 });
   if (WAVE_NEWS_PUBKEY) filters.push({ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.profile], authors: [WAVE_NEWS_PUBKEY], limit: 50 });
   const events = await pool.fetch(filters, {
-    timeoutMs: 8000,
+    timeoutMs: 7000,
     onEvent: (ev) => {
       if (ingestEvent(state, ev)) scheduleRepaint();
     },
   });
+  window.clearInterval(statusTicker);
   for (const ev of events) ingestEvent(state, ev);
   recompute(state);
+  scheduleCacheSave();
   state.loading = false;
   relayStatusRefresh();
   render();
   void verifyBadges();
   void loadEngagement();
+}
+
+/* ---------- local cache: the last feed shows instantly on the next start ---------- */
+
+const CACHE_KEY = "cache-v1";
+type CacheBlob = { v: 1; events: NostrEvent[]; reactions: Array<[string, { post: string; author: string; pubkey: string; at: number }]> };
+
+async function restoreCache(): Promise<void> {
+  const blob = await state.host.store.get<CacheBlob>(CACHE_KEY).catch(() => null);
+  if (!blob || blob.v !== 1 || !Array.isArray(blob.events)) return;
+  for (const ev of blob.events) ingestEvent(state, ev, true);
+  for (const [id, r] of blob.reactions ?? []) {
+    if (state.reactions.has(id)) continue;
+    state.reactions.set(id, r);
+    const set = state.likes.get(r.post) ?? new Set<string>();
+    set.add(r.pubkey);
+    state.likes.set(r.post, set);
+  }
+  const me = selfPubkey(state);
+  if (me) {
+    state.follows = new Set(followListOf(state.followEvents.get(me)));
+    state.muted = new Set([...state.settings.muted, ...muteListOf(state.muteEvents.get(me))]);
+  }
+  recompute(state);
+}
+
+let cacheTimer: number | null = null;
+function scheduleCacheSave(): void {
+  if (cacheTimer !== null) return;
+  cacheTimer = window.setTimeout(() => {
+    cacheTimer = null;
+    void saveCache();
+  }, 15_000);
+}
+
+async function saveCache(): Promise<void> {
+  const keep = new Set([...state.posts.keys()]);
+  const reactions = [...state.reactions.entries()].filter(([, r]) => keep.has(r.post) || r.pubkey === selfPubkey(state)).slice(-2500);
+  const blob: CacheBlob = { v: 1, events: cacheSnapshot(state), reactions };
+  await state.host.store.set(CACHE_KEY, blob).catch(() => undefined);
+}
+
+/* ---------- agent drafts (wave-post mcp) and the status file for the bar widget ---------- */
+
+const DRAFTS_KEY = "cache-agent-drafts";
+type AgentDraft = State["agentDrafts"][number];
+
+async function checkAgentDrafts(): Promise<void> {
+  const list = await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null);
+  const clean = (Array.isArray(list) ? list : []).filter((d) => d && typeof d.id === "string" && typeof d.text === "string").slice(0, 20);
+  const before = state.agentDrafts.map((d) => d.id).join();
+  if (clean.map((d) => d.id).join() === before) return;
+  state.agentDrafts = clean;
+  render();
+}
+
+async function dropAgentDraft(id: string): Promise<void> {
+  const list = (await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null)) ?? [];
+  const rest = (Array.isArray(list) ? list : []).filter((d) => d.id !== id);
+  await state.host.store.set(DRAFTS_KEY, rest.length ? rest : null).catch(() => undefined);
+  state.agentDrafts = state.agentDrafts.filter((d) => d.id !== id);
+  render();
+}
+
+let statusTimer: number | null = null;
+function scheduleStatusWrite(): void {
+  if (statusTimer !== null) return;
+  statusTimer = window.setTimeout(() => {
+    statusTimer = null;
+    const me = selfPubkey(state);
+    const posts = [...state.posts.values()];
+    const mentions = me ? posts.filter((p) => p.pubkey !== me && p.tags.some((t) => t[0] === "p" && t[1] === me) && !state.read.has(p.id)).length : 0;
+    const following = posts.filter((p) => state.follows.has(p.pubkey) && !state.read.has(p.id)).sort((a, b) => b.created_at - a.created_at);
+    const status = {
+      unread_mentions: mentions,
+      new_following: following.length,
+      latest: following.slice(0, 5).map((p) => ({ author: authorName(state, p.pubkey), text: p.content.slice(0, 140), at: p.created_at })),
+      drafts: state.agentDrafts.length,
+      route: state.network.mode === "private" ? (state.network.privateReady ? "on" : "off") : "direct",
+      updated: Math.floor(Date.now() / 1000),
+    };
+    void state.host.store.set("cache-status", status).catch(() => undefined);
+  }, 4000);
 }
 
 /* ---------- likes, threads ---------- */
@@ -399,6 +491,7 @@ async function loadEngagement(): Promise<void> {
   if (!filters.length) return;
   const events = await pool.fetch(filters, { timeoutMs: 8000, onEvent: (ev) => { if (ingestEvent(state, ev)) scheduleRepaint(); } }).catch(() => []);
   for (const ev of events) ingestEvent(state, ev);
+  scheduleCacheSave();
   // Posts I liked that aren't loaded yet, so For You can learn from them.
   const missing = [...state.reactions.values()].filter((r) => r.pubkey === me && !state.posts.has(r.post)).map((r) => r.post).slice(0, 200);
   if (missing.length) {
@@ -483,6 +576,7 @@ function scheduleRepaint(): void {
   if (repaintTimer !== null) return;
   repaintTimer = window.setTimeout(() => {
     repaintTimer = null;
+    scheduleStatusWrite();
     recompute(state);
     render();
   }, 120);
@@ -524,7 +618,7 @@ async function verifyBadges(): Promise<void> {
 /* ---------- publishing ---------- */
 
 async function publish(event: NostrEvent): Promise<number> {
-  const results = await pool.publish(event);
+  const results = await pool.publish(event, postRelays(state, event.pubkey, WAVE_RELAY));
   const ok = results.filter((r) => r.ok).length;
   relayStatusRefresh();
   return ok;
@@ -646,6 +740,70 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       }
       render();
       return;
+
+    case "draft-post": {
+      const d = state.agentDrafts.find((x) => x.id === data.id);
+      if (!d) return;
+      if (!state.identity) {
+        state.modal = "key-new";
+        state.modalData = {};
+        render();
+        return;
+      }
+      const parent = d.reply_to ? state.posts.get(d.reply_to) : undefined;
+      await post(d.text, parent);
+      await dropAgentDraft(d.id);
+      return;
+    }
+
+    case "draft-edit": {
+      const d = state.agentDrafts.find((x) => x.id === data.id);
+      if (!d) return;
+      if (d.reply_to && state.posts.has(d.reply_to)) {
+        state.modal = "reply";
+        state.modalData = { id: d.reply_to, text: d.text };
+      } else {
+        composer = d.text;
+        if (!["global", "foryou", "following"].includes(state.view)) state.view = "foryou";
+      }
+      await dropAgentDraft(d.id);
+      return;
+    }
+
+    case "draft-discard":
+      if (data.id) await dropAgentDraft(data.id);
+      return;
+
+    case "global-scope":
+      state.settings.globalScope = data.scope === "wave" ? "wave" : "all";
+      saveSettings();
+      render();
+      return;
+
+    case "post-to": {
+      const me = selfPubkey(state);
+      if (!me) return;
+      const mode = (data.mode as "all" | "wave" | "some") ?? "all";
+      const cur = state.settings.postTo?.[me];
+      state.settings.postTo = { ...(state.settings.postTo ?? {}), [me]: { mode, relays: mode === "some" ? cur?.relays ?? [...state.settings.relays] : undefined } };
+      saveSettings();
+      render();
+      return;
+    }
+
+    case "post-to-relay": {
+      const me = selfPubkey(state);
+      const url = data.url ?? "";
+      if (!me || !url) return;
+      const cur = state.settings.postTo?.[me] ?? { mode: "some" as const, relays: [...state.settings.relays] };
+      const set = new Set(cur.relays ?? []);
+      if (set.has(url)) set.delete(url);
+      else set.add(url);
+      state.settings.postTo = { ...(state.settings.postTo ?? {}), [me]: { mode: "some", relays: state.settings.relays.filter((r) => set.has(r)) } };
+      saveSettings();
+      render();
+      return;
+    }
 
     case "reset-foryou":
       state.settings.forYouSince = Math.floor(Date.now() / 1000);
@@ -1199,15 +1357,19 @@ function scrollWavey(): void {
 }
 
 let waveyLoading = false;
+let waveyFresh = false;
 async function ensureWaveyCards(): Promise<void> {
-  if (state.waveyCards || waveyLoading) return;
+  if (waveyLoading || waveyFresh) return;
+  // Built-in copy first (checked against Theta at build time), so Wavey works instantly and offline.
+  if (!state.waveyCards) state.waveyCards = bundledWaveyCards();
   waveyLoading = true;
   try {
     const cards = await loadWaveyCards((ref) => state.host.chain.readCard(ref), state.host.store);
-    state.waveyCards = cards;
+    if (cards.length) state.waveyCards = cards;
+    waveyFresh = true;
     state.waveyCardsNote = "";
   } catch {
-    state.waveyCardsNote = "wavey's cards load once the route is up";
+    state.waveyCardsNote = "using wavey's built-in cards; newer ones load when theta is reachable";
   } finally {
     waveyLoading = false;
     if (state.view === "wavey") render();
@@ -1220,28 +1382,37 @@ async function ensureWaveyCards(): Promise<void> {
 let watchdogTimer: number | null = null;
 let watchdogBusy = false;
 let lastRouteTry = 0;
+let lastUsable = true;
 function startRelayWatchdog(): void {
   if (watchdogTimer !== null) return;
+  let tick = 0;
   watchdogTimer = window.setInterval(async () => {
     if (watchdogBusy || !state.settings.consent || state.locked) return;
+    // Every 3 s while nothing is connected (so loading starts right when Tor comes up), else every 15 s.
+    tick += 1;
+    void checkAgentDrafts();
+    const nothingUp = ![...state.relayStatus.values()].some(Boolean);
+    if (!nothingUp && tick % 5 !== 0) return;
     watchdogBusy = true;
     try {
-      const before = state.network.privateReady;
+      const before = lastUsable;
       state.network = await state.host.network.status().catch(() => state.network);
       relayStatusRefresh();
       const anyUp = [...state.relayStatus.values()].some(Boolean);
       const usable = state.network.mode === "direct" || state.network.privateReady;
+      lastUsable = usable;
       if (!usable && !modalIsSticky() && Date.now() - lastRouteTry > 45_000) {
         lastRouteTry = Date.now();
         void state.host.network.startPrivate().catch(() => false);
       }
-      if (usable && (!anyUp || !before)) await connectAndLoad();
+      // Load when the route just came up, or nothing is connected and no load is running.
+      if (usable && ((!anyUp && !state.loading) || !before)) await connectAndLoad();
       else if (!usable && anyUp) await connectAndLoad(); // drops connections while the route is down
       else render();
     } finally {
       watchdogBusy = false;
     }
-  }, 15_000);
+  }, 3_000);
 }
 
 function startFeedTimer(): void {
@@ -1420,7 +1591,13 @@ async function boot(): Promise<void> {
   state = createState(host, settings);
   pool = new RelayPool(settings.relays);
   badges = new BadgeVerifier((ref) => host.chain.readCard(ref));
-  state.network = await host.network.status().catch(() => ({ mode: settings.mode, privateReady: false, detail: "" }));
+  // Don't wait on the route check (it can take seconds over Tor); the watchdog fills it in.
+  void host.network.status().then((n) => {
+    const was = state.network.privateReady;
+    state.network = n;
+    if (n.privateReady && !was && state.settings.consent && !state.locked) void connectAndLoad();
+    else render();
+  }).catch(() => undefined);
 
   root = document.getElementById("app") as HTMLElement;
   root.innerHTML = '<div class="win"><section class="main"><div class="main-body"><div class="empty">starting…</div></div></section></div>';
@@ -1433,6 +1610,9 @@ async function boot(): Promise<void> {
   await loadIdentity();
   const read = await host.store.get<string[]>("read").catch(() => null);
   if (read) state.read = new Set(read);
+  await restoreCache();
+  void checkAgentDrafts();
+  window.addEventListener("beforeunload", () => void saveCache());
 
   document.addEventListener("keydown", onKeyDown);
   // A drag that starts inside a dialog (selecting text) and ends on the backdrop is not a backdrop click.

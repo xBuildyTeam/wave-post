@@ -19,13 +19,34 @@ fn read(p: &PathBuf) -> BTreeMap<String, Value> {
     std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+/// Big blobs (the feed cache) live in their own file so small prefs stay quick to rewrite.
+fn blob_path(app: &AppHandle, key: &str) -> Result<Option<PathBuf>, String> {
+    if !key.starts_with("cache") || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Ok(None);
+    }
+    let p = path(app)?;
+    Ok(Some(p.with_file_name(format!("{key}.json"))))
+}
+
 pub fn get(app: &AppHandle, key: &str) -> Result<Option<Value>, String> {
     let _g = LOCK.lock().unwrap();
+    if let Some(bp) = blob_path(app, key)? {
+        return Ok(std::fs::read_to_string(&bp).ok().and_then(|s| serde_json::from_str(&s).ok()));
+    }
     Ok(read(&path(app)?).get(key).cloned())
 }
 
 pub fn set(app: &AppHandle, key: &str, value: Value) -> Result<(), String> {
     let _g = LOCK.lock().unwrap();
+    if let Some(bp) = blob_path(app, key)? {
+        if value.is_null() {
+            let _ = std::fs::remove_file(&bp);
+            return Ok(());
+        }
+        let tmp = bp.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec(&value).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        return std::fs::rename(&tmp, &bp).map_err(|e| e.to_string());
+    }
     let p = path(app)?;
     let mut map = read(&p);
     if value.is_null() {

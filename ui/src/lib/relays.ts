@@ -12,6 +12,9 @@ export interface PublishResult {
 }
 
 export interface FetchOptions {
+  /** Resolve once this many relays have answered (plus graceMs). Default 2. */
+  quorum?: number;
+  graceMs?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: NostrEvent) => void;
@@ -62,47 +65,114 @@ export class RelayPool {
     );
   }
 
-  /** Query relays and resolve on EOSE (or timeout). Events are filtered by signature later. */
+  /** Relays that failed to connect recently are skipped for a while (some refuse Tor). */
+  private readonly fails = new Map<string, { n: number; until: number }>();
+
+  /** Relays skipped right now because they keep failing to connect. */
+  skipped(): Set<string> {
+    const now = Date.now();
+    return new Set(this.relays.filter((r) => (this.fails.get(relayKey(r))?.until ?? 0) > now));
+  }
+
+  private noteFail(url: string): void {
+    const k = relayKey(url);
+    const f = this.fails.get(k) ?? { n: 0, until: 0 };
+    f.n += 1;
+    // Two misses in a row: skip it for 10 minutes, then try again.
+    if (f.n >= 2) f.until = Date.now() + 10 * 60_000;
+    this.fails.set(k, f);
+  }
+
+  /**
+   * Query every relay in parallel, each as soon as it connects, with all filters in one request.
+   * Resolves when `quorum` relays have finished (plus a short grace for stragglers), when all are
+   * done, or at the timeout. A slow or dead relay never holds up the rest.
+   */
   async fetch(filters: Filter[], opts: FetchOptions = {}): Promise<NostrEvent[]> {
-    if (this.relays.length === 0) return [];
+    const skip = this.skipped();
+    const relays = this.relays.filter((r) => !skip.has(r));
+    if (relays.length === 0 || filters.length === 0) return [];
     const seen = new Map<string, NostrEvent>();
-    const timeoutMs = opts.timeoutMs ?? 8000;
-    const runs = filters.map(
-      (filter) =>
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(done, timeoutMs);
-          const sub = this.pool.subscribeMany(this.relays, filter, {
-            maxWait: timeoutMs,
-            abort: opts.signal,
-            onevent: (event: Event) => {
-              const ev = event as NostrEvent;
-              if (!seen.has(ev.id)) {
-                seen.set(ev.id, ev);
-                opts.onEvent?.(ev);
-              }
-            },
-            oneose: () => done(),
-            onclose: () => done(),
-          });
-          this.inflight.add(sub);
-          function done() {
-            clearTimeout(timer);
-            try {
-              sub.close();
-            } catch {
-              /* already closed */
-            }
-            resolve();
+    const timeoutMs = opts.timeoutMs ?? 6000;
+    const quorum = Math.min(opts.quorum ?? 2, relays.length);
+    const graceMs = opts.graceMs ?? 1200;
+    const chunks: Filter[][] = [];
+    for (let i = 0; i < filters.length; i += 8) chunks.push(filters.slice(i, i + 8));
+    return new Promise<NostrEvent[]>((resolve) => {
+      let finished = false;
+      let done = 0;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+      const subs: Array<{ close: () => void }> = [];
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(hard);
+        if (graceTimer) clearTimeout(graceTimer);
+        for (const s of subs) {
+          try {
+            s.close();
+          } catch {
+            /* closed */
           }
-        }),
-    );
-    await Promise.all(runs);
-    return [...seen.values()];
+          this.inflight.delete(s);
+        }
+        resolve([...seen.values()]);
+      };
+      const hard = setTimeout(finish, timeoutMs);
+      const relayDone = () => {
+        done += 1;
+        if (done >= relays.length) finish();
+        else if (done >= quorum && !graceTimer) graceTimer = setTimeout(finish, graceMs);
+      };
+      opts.signal?.addEventListener("abort", finish);
+      for (const url of relays) {
+        this.pool
+          .ensureRelay(url, { connectionTimeout: Math.min(timeoutMs, 5000) })
+          .then((relay) => {
+            this.fails.delete(relayKey(url));
+            if (finished) return;
+            let left = chunks.length;
+            for (const chunk of chunks) {
+              const sub = relay.subscribe(chunk, {
+                eoseTimeout: timeoutMs,
+                onevent: (event: Event) => {
+                  const ev = event as NostrEvent;
+                  if (!seen.has(ev.id)) {
+                    seen.set(ev.id, ev);
+                    opts.onEvent?.(ev);
+                  }
+                },
+                oneose: () => {
+                  try {
+                    sub.close();
+                  } catch {
+                    /* closed */
+                  }
+                  if (--left === 0) relayDone();
+                },
+                onclose: () => {
+                  if (left > 0) {
+                    left = 0;
+                    relayDone();
+                  }
+                },
+              });
+              subs.push(sub);
+              this.inflight.add(sub);
+            }
+          })
+          .catch(() => {
+            this.noteFail(url);
+            relayDone();
+          });
+      }
+    });
   }
 
   /** Publish to every relay; resolves with one result per relay. */
-  async publish(event: NostrEvent): Promise<PublishResult[]> {
-    const urls = this.relays;
+  async publish(event: NostrEvent, only?: readonly string[]): Promise<PublishResult[]> {
+    const pick = only ? new Set(only.map(relayKey)) : null;
+    const urls = pick ? this.relays.filter((r) => pick.has(relayKey(r))) : this.relays;
     if (urls.length === 0) return [];
     const promises = this.pool.publish(urls, event);
     const settled = await Promise.allSettled(promises);

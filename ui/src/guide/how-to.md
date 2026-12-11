@@ -24,10 +24,22 @@ You can keep several accounts on one computer, for example your own and a news o
 Open profile (g p) and choose edit profile to set your name and bio. Saving publishes your profile to the relays, so it takes effect everywhere on Nostr.
 
 ## The feeds
-Global is every public post the relays send, with spam filtered on your computer (g g). For You ranks posts from the people you follow, the people they follow and Wave News by what you like: authors you've liked or replied to, topics in posts you liked, and likes from people you follow, with newer posts first (g h). Each post shows why it's there. The ranking runs only on your computer; reset it in Settings with reset my feed. Following shows only people you follow, newest first (g f). Mentions shows replies and mentions of you. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
+Global is every public post the relays send, with spam filtered on your computer (g g). The switch at the top of Global picks all nostr (everything) or wave (only posts made with Wave | Post). For You ranks posts from the people you follow, the people they follow and Wave News by what you like: authors you've liked or replied to, topics in posts you liked, and likes from people you follow, with newer posts first (g h). Each post shows why it's there. The ranking runs only on your computer; reset it in Settings with reset my feed. Following shows only people you follow, newest first (g f). Mentions shows replies and mentions of you. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
 
 ## Likes and threads
 Click 👍 under a post (or select it and press l) to like it; click again to take the like back. Likes are public Nostr reactions, so other Nostr apps count them too, and counts can differ slightly between relays. Click 💬 (or press Enter) to open the thread: the posts above it, the post, then replies indented underneath. Reply to any post or reply with reply (or r). Press Esc or ← back to return.
+
+## Where your posts go
+Settings › posts to picks, for each account: all relays, picked relays (switch each one on or off), or wave relay only. Wave relay only means people need the private route, and the Wave relay online, to see those posts.
+
+## Using Wave | Post with your agent
+On Omarchy, an agent on your computer (Claude Code, opencode) can read your feeds and write drafts. Add it once, for example: claude mcp add wave-post -- wave-post mcp. The agent can read Global, Following and your own posts, search, open threads, and leave drafts. It can't post: drafts appear under agent drafts in the right panel, where you post, edit or discard them. Nothing goes online and no key is shared.
+
+## Faster starts
+Wave | Post saves your last feed on this computer, so it shows right away on the next start while new posts load. Relays that refuse the private route are skipped for ten minutes and then tried again. Wavey's cards are built into the app and refresh from Theta in the background.
+
+## About Wave
+About wave in the sidebar links to oswave.io (what Wave is) and web.oswave.io (Wave in your browser).
 
 ## Blocking spam
 Press m on a post to mute its author. Reporting a post as spam also mutes it. Wave | Post subscribes to shared block lists you can turn off in Settings, hides posts without enough proof of work from people outside your network, and filters repeated text and link floods.

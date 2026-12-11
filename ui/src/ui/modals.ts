@@ -175,7 +175,7 @@ export function renderModal(state: State): string {
         "reply",
         `<div class="hint" style="margin-bottom:8px">to ${escapeHtml(authorName(state, parent.pubkey))} · ${relativeTime(parent.created_at)}</div>
          <div class="mono-box">${escapeHtml(parent.content.slice(0, 400))}</div>
-         <div class="field" style="margin-top:10px"><span>your reply (280 graphemes, proof of work 16)</span><textarea id="reply-text" maxlength="2000"></textarea></div>
+         <div class="field" style="margin-top:10px"><span>your reply (280 graphemes, proof of work 16)</span><textarea id="reply-text" maxlength="2000">${escapeHtml(String(data.text ?? ""))}</textarea></div>
          <div class="err" id="modal-err"></div>`,
         `${cancel}<button class="btn" data-action="send-reply" data-id="${parent.id}">reply</button>`,
       );

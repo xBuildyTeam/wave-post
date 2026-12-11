@@ -78,6 +78,8 @@ export function renderSettings(state: State): string {
       <div class="row" style="margin-top:6px"><button class="btn small ghost" data-action="add-account">add account</button></div>
     </div>
 
+    ${renderPostTo(state)}
+
     <div class="box">
       <h4>relays</h4>
       ${relays || '<div class="row"><span class="mut">no relays</span></div>'}
@@ -174,5 +176,33 @@ export function renderNetwork(state: State): string {
         <li>rss fetches through the same route</li>
       </ul>
       <p class="hint">no analytics, no images, no previews, no ip addresses shown anywhere.</p>
+    </div>`;
+}
+
+/** Where the signed-in account posts. */
+function renderPostTo(state: State): string {
+  const me = selfPubkey(state);
+  if (!me) return "";
+  const pref = state.settings.postTo?.[me] ?? { mode: "all" as const };
+  const opt = (mode: string, label: string) => `<button class="btn small${pref.mode === mode ? "" : " ghost"}" data-action="post-to" data-mode="${mode}">${label}</button>`;
+  const picked = new Set(pref.relays ?? []);
+  const list =
+    pref.mode === "some"
+      ? state.settings.relays
+          .map((url) => `<div class="row"><span>${escapeHtml(relayLabel(url))}</span><button class="btn small ghost" data-action="post-to-relay" data-url="${escapeHtml(url)}">${picked.has(url) ? "✓ on" : "off"}</button></div>`)
+          .join("")
+      : "";
+  const note =
+    pref.mode === "wave"
+      ? "only the wave relay. people need the private route and the A7 online to see these posts."
+      : pref.mode === "some"
+        ? "only the relays switched on below."
+        : "every relay in your list.";
+  return `
+    <div class="box">
+      <h4>${escapeHtml(authorName(state, me))} posts to</h4>
+      <div class="row" style="gap:8px">${opt("all", "all relays")}${opt("some", "picked relays")}${opt("wave", "wave relay only")}</div>
+      <div class="row"><span class="mut">${note}</span></div>
+      ${list}
     </div>`;
 }

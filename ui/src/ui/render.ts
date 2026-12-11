@@ -32,13 +32,14 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
   { view: "network", label: "network", keys: "g n" },
   { view: "settings", label: "settings", keys: "," },
   { view: "wavey", label: "wavey · help", keys: "w" },
+  { view: "about", label: "about wave", keys: "" },
 ];
 
 export function renderRail(state: State): string {
   const me = selfPubkey(state);
   const items = NAV.map((item) => {
     const on = state.view === item.view ? " on" : "";
-    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label} <kbd>${item.keys}</kbd></button>`;
+    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
   }).join("");
   const name = me ? authorName(state, me) : "not signed in";
   const npub = me ? npubOf(me) : "";
@@ -69,6 +70,7 @@ export function renderHead(state: State): string {
     network: "network",
     settings: "settings",
     wavey: "wavey",
+    about: "about wave",
   };
   const parts: string[] = [];
   if (state.view === "foryou") {
@@ -76,7 +78,12 @@ export function renderHead(state: State): string {
   } else if (state.view === "following") {
     parts.push(`${state.follows.size} people, newest first`);
   } else if (state.view === "global") {
-    parts.push("every public post, spam filtered locally");
+    const scope = state.settings.globalScope === "wave" ? "wave" : "all";
+    const sw = `<span class="scope"><button class="btn small${scope === "wave" ? "" : " ghost"}" data-action="global-scope" data-scope="wave">wave</button><button class="btn small${scope === "all" ? "" : " ghost"}" data-action="global-scope" data-scope="all">all nostr</button></span>`;
+    parts.push(scope === "wave" ? "posts made with wave | post" : "every public post on nostr, spam filtered locally");
+    if (state.search) parts.push(`search “${state.search}”`);
+    if (state.loading) parts.push("loading…");
+    return `<b>global</b>${sw}<span>${escapeHtml(parts.join(" · "))}</span>`;
   } else if (state.view === "thread") {
     parts.push("esc to go back");
   } else if (state.view === "feeds") {
@@ -183,7 +190,15 @@ export function renderRight(state: State): string {
     )
     .join("");
   const hiddenCount = state.hidden.size;
+  const drafts = state.agentDrafts
+    .map((d) => {
+      const parent = d.reply_to ? state.posts.get(d.reply_to) : undefined;
+      return `<div class="draft"><div class="mut">${d.reply_to ? `reply to ${escapeHtml(parent ? authorName(state, parent.pubkey) : "a post")}` : "new post"}</div><div>${escapeHtml(d.text)}</div>
+        <div class="row" style="gap:6px;justify-content:flex-start"><button class="btn small" data-action="draft-post" data-id="${escapeHtml(d.id)}">post</button><button class="btn small ghost" data-action="draft-edit" data-id="${escapeHtml(d.id)}">edit</button><button class="btn small ghost" data-action="draft-discard" data-id="${escapeHtml(d.id)}">discard</button></div></div>`;
+    })
+    .join("");
   return `
+    ${drafts ? `<div class="box"><h4>agent drafts · ${state.agentDrafts.length}</h4>${drafts}<div class="row"><span class="mut">your agent wrote these. nothing posts without your ok.</span></div></div>` : ""}
     <div class="box">
       <h4>network</h4>
       <div class="row"><span>private route</span>${routeLine}</div>
@@ -227,4 +242,17 @@ export function renderThread(state: State): string {
   return `
     <div class="thread-bar"><button class="btn small ghost" data-action="thread-back">← back</button> <span class="mut">${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}</span></div>
     ${up}${focus}${down || '<div class="empty">no replies yet. press r to reply.</div>'}`;
+}
+
+export function renderAbout(): string {
+  return `
+    <div class="box about">
+      <h4>wave | post</h4>
+      <p>public notes on nostr, routed privately, with no servers to sign up for. part of wave, a decentralized cloud os powered by theta edgecloud.</p>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <button class="btn small" data-action="open-link" data-url="https://oswave.io">oswave.io</button>
+        <button class="btn small ghost" data-action="open-link" data-url="https://web.oswave.io">web.oswave.io</button>
+      </div>
+      <p class="mut" style="margin-top:10px">oswave.io: what wave is and how to join. web.oswave.io: wave in your browser, with bots, dapps and your wallet.</p>
+    </div>`;
 }
