@@ -400,6 +400,8 @@ function relayStatusRefresh(): void {
 }
 
 async function connectAndLoad(): Promise<void> {
+  // Chats load from this computer even while the route is off (they just can't send or receive yet).
+  if (CHATS_AVAILABLE && chatOwner() !== (selfPubkey(state) ?? "")) await loadChats();
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
     // Never keep or open relay connections while the private route is down.
@@ -413,7 +415,6 @@ async function connectAndLoad(): Promise<void> {
   }
   state.loading = true;
   render();
-  if (CHATS_AVAILABLE && chatOwner() !== (selfPubkey(state) ?? "")) await loadChats();
   pool.setRelays(currentRelays());
   // No connect-first step: each relay is queried the moment it connects.
   const statusTicker = window.setInterval(() => {

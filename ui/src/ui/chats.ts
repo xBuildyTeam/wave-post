@@ -21,11 +21,15 @@ export function renderChats(state: State): string {
   const me = selfPubkey(state);
   if (!me) return `<div class="empty">sign in to use private chats.</div>`;
   if (!chatsReady()) return `<div class="empty">private chats need your key on this computer (unlock your account first).</div>`;
-  if (openChat && getChat(openChat)) return renderChat(state, openChat);
+  const off = state.network.mode === "private" && !state.network.privateReady
+    ? `<div class="chat-top"><span class="warn">private route is off, so chats can't send or receive yet. start it on the network page (on Windows, open Tor Browser first) or connect directly.</span></div>`
+    : "";
+  if (openChat && getChat(openChat)) return off + renderChat(state, openChat);
   const list = listChats();
   const top = `<div class="chat-top"><button class="btn small" data-action="modal" data-modal="chat-new">new chat</button><span class="mut">only the people in a chat can read it. messages travel sealed through wave nodes; undelivered ones expire after 7 days.</span></div>`;
-  if (!list.length) return top + `<div class="empty">no chats yet. start one with someone who uses wave | post (up to 8 people).</div>`;
+  if (!list.length) return off + top + `<div class="empty">no chats yet. start one with someone who uses wave | post (up to 8 people).</div>`;
   return (
+    off +
     top +
     list
       .map((c) => {
