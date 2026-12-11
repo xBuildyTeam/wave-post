@@ -12,7 +12,7 @@ import { DROP_KIND, deleteDrop, inviteDrop, msgDrop, openInviteDrop, openMsgDrop
 
 type Filter = Record<string, unknown>;
 interface PoolLike {
-  fetch(filters: Filter[], opts?: { timeoutMs?: number; onEvent?: (e: NostrEvent) => void }): Promise<NostrEvent[]>;
+  fetch(filters: Filter[], opts?: { timeoutMs?: number; quorum?: number; only?: readonly string[]; onEvent?: (e: NostrEvent) => void }): Promise<NostrEvent[]>;
   publish(event: NostrEvent, only?: readonly string[]): Promise<Array<{ ok: boolean }>>;
 }
 export interface ChatCtx {
@@ -103,6 +103,32 @@ let keyPublished = false;
 export const chatKeyPublished = (): boolean => keyPublished;
 /** Publishes this account's chat key so people can start chats with you. force: publish again now.
  *  Returns how many relays took it (-1 when skipped because it's already out). */
+export interface KeyCheck { at: number; relays: number; total: number; node: boolean; error?: string }
+let keyCheck: KeyCheck | null = null;
+export const lastKeyCheck = (): KeyCheck | null => keyCheck;
+/** Publishes the chat key now and reads it back from the relays to prove it's there. */
+export async function publishAndCheckKey(): Promise<KeyCheck> {
+  const s = ctx?.state();
+  const me = s ? selfPubkey(s) : null;
+  if (!ctx || !s || !me || !myKeys) return (keyCheck = { at: now(), relays: 0, total: 0, node: false, error: "sign in with your key on this computer first" });
+  await publishChatKey(true);
+  const evs = await ctx.pool().fetch([{ kinds: [NOSTR_KINDS.badgeProof], authors: [me], "#d": [CHAT_KEY_D] }], { timeoutMs: 15000, quorum: 99 }).catch(() => []);
+  const ok = evs.some((e) => parseChatKeyContent(e.content) && e.pubkey === me);
+  // How many relays hold it: ask each one separately.
+  let relays = 0, node = false;
+  await Promise.all(s.settings.relays.map(async (url) => {
+    const one = await (ctx as ChatCtx).pool().fetch([{ kinds: [NOSTR_KINDS.badgeProof], authors: [me], "#d": [CHAT_KEY_D], limit: 1 }], { timeoutMs: 15000, only: [url] }).catch(() => []);
+    if (one.some((e) => e.pubkey === me)) { relays++; if (/\.onion(:\d+)?(\/|$)/.test(url)) node = true; }
+  }));
+  keyCheck = { at: now(), relays: ok ? Math.max(relays, 1) : 0, total: s.settings.relays.length, node };
+  if (keyCheck.relays > 0) keyPublished = true;
+  ctx.repaint();
+  return keyCheck;
+}
+
+/** True when this device has the account key but chats were loaded without it (load them again). */
+export const needsReload = (): boolean => !myKeys && !!ctx?.secret();
+
 export async function publishChatKey(force = false): Promise<number> {
   if (!ctx || !myKeys) return 0;
   const s = ctx.state();
@@ -135,14 +161,11 @@ async function fetchChatKeys(pubkeys: string[]): Promise<Map<string, PublicChatK
   return out;
 }
 
-/** Sends a drop-off to the Wave nodes; if no node takes it, to your other relays (still sealed, sender hidden). */
+/** Sends a drop-off to every relay you use: the Wave nodes and the public ones, so it reaches the other
+ *  person whichever relays they can reach. Drop-offs are sealed and the sender is hidden either way. */
 async function drop(ev: NostrEvent): Promise<boolean> {
   if (!ctx) return false;
-  const s = ctx.state();
-  const first = nodes(s);
-  if ((await ctx.pool().publish(ev, first)).some((r) => r.ok)) return true;
-  const rest = s.settings.relays.filter((r) => !first.includes(r));
-  return rest.length > 0 && (await ctx.pool().publish(ev, rest)).some((r) => r.ok);
+  return (await ctx.pool().publish(ev)).some((r) => r.ok);
 }
 
 /** Starts a chat. members: npubs or hex keys (not including you). Returns the chat id or an error text. */

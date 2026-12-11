@@ -2,7 +2,7 @@
 import type { State } from "../state";
 import { authorName, selfPubkey } from "../state";
 import { escapeHtml } from "../lib/text";
-import { chatKeyPublished, chatMessages, chatUnread, chatsReady, deliveryOf, getChat, listChats, openChat } from "../chats";
+import { chatKeyPublished, lastKeyCheck, chatMessages, chatUnread, chatsReady, deliveryOf, getChat, listChats, openChat } from "../chats";
 
 const ago = (at: number) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
@@ -26,10 +26,24 @@ export function renderChats(state: State): string {
     : "";
   if (openChat && getChat(openChat)) return off + renderChat(state, openChat);
   const list = listChats();
-  const keyBtn = chatKeyPublished()
-    ? `<span class="mut">✓ chat key published</span> <button class="btn small ghost" data-action="publish-chat-key">publish again</button>`
-    : `<button class="btn small" data-action="publish-chat-key">publish my chat key</button>`;
-  const top = `<div class="chat-top">${keyBtn}<button class="btn small" data-action="modal" data-modal="chat-new">new chat</button></div>
+  const busy = !!state.modalData?.keyBusy;
+  const check = lastKeyCheck();
+  const keyLine = busy
+    ? "publishing and checking…"
+    : check
+      ? check.error
+        ? check.error
+        : check.relays > 0
+          ? `✓ your chat key is on ${check.relays} of ${check.total} relays${check.node ? ", including the wave relay" : ""} (checked ${ago(check.at) === "now" ? "just now" : `${ago(check.at)} ago`})`
+          : "✗ no relay has your chat key yet"
+      : chatKeyPublished()
+        ? "chat key published (press the button to check it's on the relays)"
+        : "chat key not published yet";
+  const keyBtn = `<button class="btn small" data-action="publish-chat-key" ${busy ? "disabled" : ""}>${busy ? "publishing…" : "publish chat key"}</button><span class="mut">${escapeHtml(keyLine)}</span>`;
+  const up = state.settings.relays.filter((r) => state.relayStatus.get(r)).length;
+  const nodeUp = state.settings.relays.some((r) => /\.onion(:\d+)?(\/|$)/.test(r) && state.relayStatus.get(r));
+  const conn = `<div class="chat-help mut">connection: ${up} of ${state.settings.relays.length} relays up · wave relay ${nodeUp ? "up" : "down"}${state.network.mode === "private" ? (state.network.privateReady ? " · private route on" : " · private route off") : " · direct"}</div>`;
+  const top = `<div class="chat-top">${keyBtn}<span class="spacer"></span><button class="btn small" data-action="modal" data-modal="chat-new">new chat</button></div>${conn}
     <div class="chat-help mut">to chat: each person publishes their chat key once (button above), then one of you starts a chat with the other's npub. only the people in a chat can read it; messages travel sealed through wave nodes and undelivered ones expire after 7 days.</div>`;
   if (!list.length) return off + top + `<div class="empty">no chats yet. start one with someone who uses wave | post (up to 8 people).</div>`;
   return (

@@ -4,7 +4,7 @@
 import "./styles.css";
 import type { Host, NostrEvent } from "./host/types";
 import { createWebHost } from "./host/web";
-import { setOpenChat, sendChat, createChat, deleteChat, reinvite, openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
+import { setOpenChat, sendChat, createChat, deleteChat, reinvite, openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, publishAndCheckKey, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
 import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
@@ -150,7 +150,14 @@ function render(): void {
   else if (view === "settings") body = renderSettings(state);
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
-  else if (view === "chats") body = renderChats(state);
+  else if (view === "chats") {
+    // The key can arrive after chats first loaded (unlock, slow keychain): load them again then.
+    if (CHATS_AVAILABLE && needsReload() && !chatReloading) {
+      chatReloading = true;
+      void loadChats().then(() => { chatReloading = false; render(); });
+    }
+    body = renderChats(state);
+  }
   else if (view === "thread") body = renderThread(state);
   else if (view === "about") body = renderAbout();
   else {
@@ -401,7 +408,7 @@ function relayStatusRefresh(): void {
 
 async function connectAndLoad(): Promise<void> {
   // Chats load from this computer even while the route is off (they just can't send or receive yet).
-  if (CHATS_AVAILABLE && chatOwner() !== (selfPubkey(state) ?? "")) await loadChats();
+  if (CHATS_AVAILABLE && (chatOwner() !== (selfPubkey(state) ?? "") || needsReload())) await loadChats();
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
     // Never keep or open relay connections while the private route is down.
@@ -504,6 +511,7 @@ function releasePointer(): void {
 
 /** Keeps an open chat scrolled to the newest message when you're already near the bottom. */
 let chatStick = true;
+let chatReloading = false;
 function scrollChatToEnd(force = true): void {
   const list = root?.querySelector("#list");
   if (!list) return;
@@ -933,10 +941,13 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       return;
 
     case "publish-chat-key": {
-      setStatus("publishing your chat key…");
+      if (state.modalData.keyBusy) return;
+      state.modalData = { ...state.modalData, keyBusy: "1" };
+      setStatus("publishing your chat key and checking the relays…");
       render();
-      const n = await publishChatKey(true);
-      setStatus(n > 0 ? `chat key published to ${n} relay${n === 1 ? "" : "s"}. now start a chat or wait for one.` : "couldn't publish your chat key: no relay took it. check the network page.");
+      const r = await publishAndCheckKey();
+      state.modalData = { ...state.modalData, keyBusy: "" };
+      setStatus(r.error ? r.error : r.relays > 0 ? `chat key is on ${r.relays} of ${r.total} relays${r.node ? ", including the wave relay" : ""}` : "no relay has your chat key: check the network page (relays must be up)");
       render();
       return;
     }
