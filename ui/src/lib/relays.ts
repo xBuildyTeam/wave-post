@@ -16,11 +16,21 @@ export interface FetchOptions {
   quorum?: number;
   graceMs?: number;
   timeoutMs?: number;
+  /** After the answer, keep slower relays streaming into onEvent this long (default 25 s). */
+  lingerMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: NostrEvent) => void;
 }
 
 /** Thin wrapper around nostr-tools' SimplePool with per-relay status and publish results. */
+function isOnion(url: string): boolean {
+  try {
+    return new URL(url).hostname.endsWith(".onion");
+  } catch {
+    return false;
+  }
+}
+
 export class RelayPool {
   private readonly pool = new SimplePool({ enablePing: true, enableReconnect: true });
   private relays: string[];
@@ -100,14 +110,13 @@ export class RelayPool {
     for (let i = 0; i < filters.length; i += 8) chunks.push(filters.slice(i, i + 8));
     return new Promise<NostrEvent[]>((resolve) => {
       let finished = false;
+      let closed = false;
       let done = 0;
       let graceTimer: ReturnType<typeof setTimeout> | null = null;
       const subs: Array<{ close: () => void }> = [];
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(hard);
-        if (graceTimer) clearTimeout(graceTimer);
+      const closeAll = () => {
+        if (closed) return;
+        closed = true;
         for (const s of subs) {
           try {
             s.close();
@@ -116,21 +125,38 @@ export class RelayPool {
           }
           this.inflight.delete(s);
         }
+      };
+      // The answer comes back once enough relays have answered; slower relays (onion ones
+      // especially) keep streaming into onEvent for a while longer instead of being cut off.
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(hard);
+        if (graceTimer) clearTimeout(graceTimer);
         resolve([...seen.values()]);
+        if (done >= relays.length || !opts.onEvent || opts.signal?.aborted) closeAll();
+        else setTimeout(closeAll, opts.lingerMs ?? 25000);
       };
       const hard = setTimeout(finish, timeoutMs);
       const relayDone = () => {
         done += 1;
-        if (done >= relays.length) finish();
+        if (done >= relays.length) {
+          finish();
+          closeAll();
+        }
         else if (done >= quorum && !graceTimer) graceTimer = setTimeout(finish, graceMs);
       };
-      opts.signal?.addEventListener("abort", finish);
+      opts.signal?.addEventListener("abort", () => {
+        finish();
+        closeAll();
+      });
       for (const url of relays) {
+        const onion = isOnion(url);
         this.pool
-          .ensureRelay(url, { connectionTimeout: Math.min(timeoutMs, 5000) })
+          .ensureRelay(url, { connectionTimeout: onion ? 20000 : Math.min(timeoutMs, 5000) })
           .then((relay) => {
             this.fails.delete(relayKey(url));
-            if (finished) return;
+            if (closed) return;
             let left = chunks.length;
             for (const chunk of chunks) {
               const sub = relay.subscribe(chunk, {
@@ -162,7 +188,8 @@ export class RelayPool {
             }
           })
           .catch(() => {
-            this.noteFail(url);
+            // Onion circuits are sometimes just slow; don't bench the Wave relay for that.
+            if (!onion) this.noteFail(url);
             relayDone();
           });
       }
@@ -177,7 +204,7 @@ export class RelayPool {
     const skip = this.skipped();
     for (const url of this.relays.filter((r) => !skip.has(r))) {
       this.pool
-        .ensureRelay(url, { connectionTimeout: 8000 })
+        .ensureRelay(url, { connectionTimeout: isOnion(url) ? 20000 : 8000 })
         .then((relay) => {
           const sub = relay.subscribe(filters, { onevent: (e: Event) => onEvent(e as NostrEvent) });
           this.liveSubs.push(sub);

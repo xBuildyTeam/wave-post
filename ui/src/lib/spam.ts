@@ -24,6 +24,7 @@ export interface SpamContext {
   everyone: boolean;
   /** Other loaded posts, for the duplicate-text and posting-rate heuristics. */
   corpus: readonly SpamInput[];
+  index?: SpamIndex;
   selfPubkey?: string | null;
 }
 
@@ -59,13 +60,14 @@ export function checkSpam(post: SpamInput, ctx: SpamContext): SpamVerdict {
     }
   }
 
-  const text = normalizeText(post.content);
+  const idx = ctx.index;
+  const text = idx?.text.get(post.id) ?? normalizeText(post.content);
   if (text.length > 0) {
     const authors = new Set<string>([post.pubkey]);
-    for (const other of ctx.corpus) {
+    for (const other of idx ? (idx.byText.get(text) ?? []) : ctx.corpus) {
       if (other.id === post.id) continue;
       if (Math.abs(other.created_at - post.created_at) > DUP_WINDOW_S) continue;
-      if (normalizeText(other.content) !== text) continue;
+      if (!idx && normalizeText(other.content) !== text) continue;
       authors.add(other.pubkey);
     }
     if (authors.size >= DUP_AUTHORS) {
@@ -78,7 +80,7 @@ export function checkSpam(post: SpamInput, ctx: SpamContext): SpamVerdict {
   if (isOnlyLinks(post.content)) reasons.push("post is only links");
 
   let recent = 0;
-  for (const other of ctx.corpus) {
+  for (const other of idx ? (idx.byAuthor.get(post.pubkey) ?? []) : ctx.corpus) {
     if (other.pubkey !== post.pubkey) continue;
     if (other.created_at > post.created_at || other.created_at < post.created_at - RATE_WINDOW_S) continue;
     recent++;
@@ -89,6 +91,8 @@ export function checkSpam(post: SpamInput, ctx: SpamContext): SpamVerdict {
 }
 
 /** Apply the filter to a list, keeping verdicts for "why hidden?". */
+export type SpamIndex = { text: Map<string, string>; byText: Map<string, SpamInput[]>; byAuthor: Map<string, SpamInput[]> };
+
 export function filterPosts<T extends SpamInput>(
   posts: readonly T[],
   ctx: Omit<SpamContext, "corpus">,
@@ -96,8 +100,16 @@ export function filterPosts<T extends SpamInput>(
   const visible: T[] = [];
   const hidden: Array<{ post: T; reasons: string[] }> = [];
   const corpus = posts;
+  // Index once so each post compares only with same-text and same-author posts (not all of them).
+  const index: SpamIndex = { text: new Map(), byText: new Map(), byAuthor: new Map() };
+  for (const p of posts) {
+    const t = normalizeText(p.content);
+    index.text.set(p.id, t);
+    if (t) (index.byText.get(t) ?? index.byText.set(t, []).get(t)!).push(p);
+    (index.byAuthor.get(p.pubkey) ?? index.byAuthor.set(p.pubkey, []).get(p.pubkey)!).push(p);
+  }
   for (const post of posts) {
-    const verdict = checkSpam(post, { ...ctx, corpus });
+    const verdict = checkSpam(post, { ...ctx, corpus, index });
     if (verdict.hidden) hidden.push({ post, reasons: verdict.reasons });
     else visible.push(post);
   }

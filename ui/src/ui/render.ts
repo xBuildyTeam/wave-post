@@ -41,7 +41,9 @@ export function renderRail(state: State): string {
     const on = state.view === item.view ? " on" : "";
     return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
   }).join("");
-  const name = me ? authorName(state, me) : "not signed in";
+  const name = me
+    ? state.profiles.get(me)?.name || (state.settings.pubkey === me ? state.settings.profile?.name : "") || state.settings.accounts.find((a) => a.pubkey === me)?.name || authorName(state, me)
+    : "not signed in";
   const npub = me ? npubOf(me) : "";
   const route =
     state.network.mode === "private"

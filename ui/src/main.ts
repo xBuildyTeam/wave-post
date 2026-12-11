@@ -88,6 +88,40 @@ async function loadSettings(host: Host): Promise<Settings> {
 /* ---------- rendering ---------- */
 
 let pointerHeld = false;
+
+/* Long feeds draw 40 posts at a time; more are added as you scroll. Each view remembers its
+   scroll spot and how far you'd scrolled, so switching back is instant. */
+const PAGE = 40;
+let listLimit = PAGE;
+const viewMemory = new Map<string, { top: number; limit: number }>();
+let dataVersion = 0;
+let memoKey = "";
+let memoPosts: ReturnType<typeof visiblePosts> = [];
+
+function bumpData(): void {
+  dataVersion++;
+}
+
+function memoVisiblePosts(): ReturnType<typeof visiblePosts> {
+  const s = state.settings;
+  const key = [state.view, state.search, s.globalScope, state.profilePubkey, state.selected && state.view === "thread" ? state.selected : "", s.minDifficulty, state.muted.size, state.blocked.size, state.follows.size, dataVersion].join("|");
+  if (key !== memoKey) {
+    memoPosts = visiblePosts(state);
+    memoKey = key;
+  }
+  return memoPosts;
+}
+
+
+/** Switch views with a short "loading" bar first, so a big feed never looks frozen. */
+async function switchView(next: State["view"]): Promise<void> {
+  state.view = next;
+  const list = root.querySelector("#list");
+  list?.classList.add("switching");
+  await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  render();
+  root.querySelector("#list")?.classList.remove("switching");
+}
 let renderPending = false;
 let lastParts: Record<string, string> = {};
 let lastShape = "";
@@ -95,8 +129,19 @@ let lastShape = "";
 /* The screen is split into regions (rail, head, composer, list, right, footer, dialog). Each
    repaint only replaces regions whose markup changed, so a streaming feed never rebuilds an open
    dialog or the sidebar under the pointer. */
+let limitView = "";
+
 function render(): void {
   const view = state.view;
+  if (view !== limitView) {
+    // Leaving a view: remember its scroll spot before the list is replaced.
+    if (limitView) {
+      const list = root.querySelector("#list");
+      viewMemory.set(limitView, { top: list?.scrollTop ?? 0, limit: listLimit });
+    }
+    listLimit = viewMemory.get(view)?.limit ?? PAGE;
+    limitView = view;
+  }
   const listViews = view === "global" || view === "foryou" || view === "following" || view === "mentions" || view === "profile";
   let body: string;
   if (view === "feeds") body = renderRssList(state);
@@ -106,9 +151,11 @@ function render(): void {
   else if (view === "thread") body = renderThread(state);
   else if (view === "about") body = renderAbout();
   else {
-    const posts = visiblePosts(state);
+    const posts = memoVisiblePosts();
+    const shown = posts.slice(0, listLimit);
     body = posts.length
-      ? posts.map((p) => renderPost(state, p, p.id === state.selected)).join("")
+      ? shown.map((p) => renderPost(state, p, p.id === state.selected)).join("") +
+        (posts.length > shown.length ? `<button class="btn ghost more" data-action="more">show more (${posts.length - shown.length})</button>` : "")
       : `<div class="empty">${emptyText(view)}</div>`;
   }
   const canCompose = listViews && !!selfPubkey(state);
@@ -150,10 +197,10 @@ function render(): void {
     const el = root.querySelector(k);
     if (el) el.innerHTML = parts[k];
   }
-  // A new view starts at the top of the list.
+  // A new view returns to where you left it (or the top the first time).
   if (lastParts.view !== view) {
     const list = root.querySelector("#list");
-    if (list) list.scrollTop = 0;
+    if (list) list.scrollTop = viewMemory.get(view)?.top ?? 0;
     kept.scroll.delete("#list");
   }
   lastParts = { ...parts, view };
@@ -302,6 +349,7 @@ function activateAccount(identity: Identity): void {
   state.thread = null;
   if (state.view === "thread") state.view = "foryou";
   recompute(state);
+  bumpData();
   saveSettings();
   setStatus(`switched to ${authorName(state, pk)}`);
   render();
@@ -375,6 +423,9 @@ async function connectAndLoad(): Promise<void> {
     { kinds: [NOSTR_KINDS.label], limit: 200, "#L": ["wave.post"] },
   ];
   if (me) filters.push({ kinds: [NOSTR_KINDS.post], authors: [me], limit: 100 });
+  // Your own profiles, so your name shows (and the account switcher has names).
+  const mine = [...new Set([me, ...state.settings.accounts.map((a) => a.pubkey)].filter(Boolean))] as string[];
+  if (mine.length) filters.push({ kinds: [NOSTR_KINDS.profile], authors: mine, limit: mine.length * 2 });
   if (WAVE_NEWS_PUBKEY) filters.push({ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.profile], authors: [WAVE_NEWS_PUBKEY], limit: 50 });
   const events = await pool.fetch(filters, {
     timeoutMs: 7000,
@@ -385,6 +436,7 @@ async function connectAndLoad(): Promise<void> {
   window.clearInterval(statusTicker);
   for (const ev of events) ingestEvent(state, ev);
   recompute(state);
+  bumpData();
   scheduleCacheSave();
   state.loading = false;
   relayStatusRefresh();
@@ -409,6 +461,7 @@ function startLive(): void {
       pendingRecompute = window.setTimeout(() => {
         pendingRecompute = null;
         recompute(state);
+  bumpData();
         relayStatusRefresh();
         scheduleRepaint();
         scheduleCacheSave();
@@ -447,6 +500,7 @@ async function restoreCache(): Promise<void> {
     state.muted = new Set([...state.settings.muted, ...muteListOf(state.muteEvents.get(me))]);
   }
   recompute(state);
+  bumpData();
 }
 
 let cacheTimer: number | null = null;
@@ -531,6 +585,7 @@ async function loadEngagement(): Promise<void> {
     for (const ev of more) ingestEvent(state, ev);
   }
   recompute(state);
+  bumpData();
   render();
 }
 
@@ -576,6 +631,7 @@ async function openThread(id: string): Promise<void> {
     for (const ev of deeper) ingestEvent(state, ev);
   }
   recompute(state);
+  bumpData();
   render();
 }
 
@@ -610,6 +666,7 @@ function scheduleRepaint(): void {
     repaintTimer = null;
     scheduleStatusWrite();
     recompute(state);
+    bumpData();
     render();
   }, 120);
 }
@@ -729,10 +786,9 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
   const data = el.dataset;
   switch (action) {
     case "view":
-      state.view = (data.view as State["view"]) ?? "foryou";
       state.selected = null;
       state.modal = null;
-      render();
+      await switchView((data.view as State["view"]) ?? "foryou");
       if (state.view === "feeds") void refreshFeeds();
       if (state.view === "wavey") {
         void ensureWaveyCards();
@@ -804,6 +860,11 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
 
     case "draft-discard":
       if (data.id) await dropAgentDraft(data.id);
+      return;
+
+    case "more":
+      listLimit += PAGE;
+      render();
       return;
 
     case "refresh":
@@ -1149,6 +1210,7 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       if (data.pubkey) state.settings.blocklists = state.settings.blocklists.filter((k) => k !== data.pubkey);
       saveSettings();
       recompute(state);
+  bumpData();
       render();
       return;
 
@@ -1673,6 +1735,18 @@ async function boot(): Promise<void> {
     }, 0);
   });
   window.addEventListener("blur", releasePointer);
+  root.addEventListener(
+    "scroll",
+    (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el.id !== "list") return;
+      if (el.scrollTop + el.clientHeight > el.scrollHeight - 600 && memoPosts.length > listLimit) {
+        listLimit += PAGE;
+        scheduleRepaint();
+      }
+    },
+    true,
+  );
   document.addEventListener("visibilitychange", releasePointer);
   root.addEventListener("click", (ev) => {
     const target = (ev.target as HTMLElement).closest("[data-action]") as HTMLElement | null;

@@ -222,3 +222,7 @@ kbd { font-family: inherit; color: var(--muted); }
 .main-head .scope { display: inline-flex; gap: 4px; margin: 0 10px; }
 .about p { line-height: 1.5; }
 .main-head .refresh { margin-left: auto; }
+#list.switching { position: relative; }
+#list.switching::before { content: "loading…"; position: sticky; top: 0; display: block; z-index: 5; padding: 6px 12px; background: var(--bg, #111); color: var(--muted, #888); border-bottom: 1px solid var(--line, #333); }
+#list.switching > * { opacity: 0.4; }
+#list .more { display: block; margin: 12px auto; }

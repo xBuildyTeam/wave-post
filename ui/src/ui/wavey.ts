@@ -113,8 +113,28 @@ function stem(w: string): string {
   return w;
 }
 
+// Product names are one word to Wavey: "wave os" is not "wave" + "os".
+const NAMES: Array<[RegExp, string]> = [
+  [/\bwave\s*\|?\s*post\b/g, " wavepost "],
+  [/\bwave\s*\|?\s*os\b/g, " waveos "],
+  [/\bwave\s*\|?\s*web\b/g, " waveweb "],
+  [/\bwave\s*\|?\s*desktop\b/g, " wavedesktop "],
+  [/\bwave\s*\|?\s*vault\b/g, " wavevault "],
+  [/\bwave\s*\|?\s*bots?\b/g, " wavebot "],
+  [/\bwave\s*\|?\s*pocket\b/g, " wavepocket "],
+  [/\bwave\s+relay\b/g, " waverelay "],
+  [/\bwave\s+news\b/g, " wavenews "],
+  [/\b\.?theta\s+names?\b/g, " thetaname "],
+  [/\$wave\b/g, " wavetoken "],
+];
+function names(t: string): string {
+  let out = t.toLowerCase();
+  for (const [re, w] of NAMES) out = out.replace(re, w);
+  return out;
+}
+
 function words(q: string): string[] {
-  return (q.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+  return (names(q).match(/[a-z0-9]+/g) ?? [])
     .map((w) => SYNONYMS[w] ?? w)
     .filter((w) => w.length > 1 && !STOP.has(w))
     .map(stem);
@@ -149,6 +169,8 @@ export function searchSources(query: string, sources: Source[], limit = 3): Sour
   const N = docs.length;
   const phrase = ws.length > 1 ? ws.join(" ") : "";
   const qn = norm(query);
+  const qlow = query.toLowerCase();
+  const askWhat = /^\s*(what\s+(is|are)|what's|whats|define|explain)\b/i.test(query);
   return docs
     .map((d, i) => {
       let score = 0;
@@ -165,6 +187,14 @@ export function searchSources(query: string, sources: Source[], limit = 3): Sour
       if (phrase && d.titleText.includes(phrase)) score += 4;
       // Every word of the question is in the title: this card is about exactly that.
       if (norm(sources[i].title) === qn) score += 3;
+      // "what is X" goes to the card that defines X.
+      if (askWhat && /^(what (is|are)|what's)\b/i.test(sources[i].title) && ws.every((w) => d.title.has(w))) score += 5;
+      // Cards about other apps (Hermes plugins, developer setup) only win when asked about.
+      if (askWhat && words(sources[i].title)[0] === ws[0]) score += 3;
+      if (!/hermes|plugin|developer|api|sdk/.test(qlow)) {
+        if (/hermes|plugin/i.test(sources[i].title)) score *= 0.2;
+        else if (/hermes|plugin/i.test(sources[i].text.slice(0, 600))) score *= 0.5;
+      }
       const inTitle = ws.filter((w) => d.title.has(w)).length;
       score += (3 * inTitle) / ws.length;
       if (inTitle === ws.length) score += 2 + (d.title.size === ws.length ? 2 : d.title.size === ws.length + 1 ? 1 : 0);
