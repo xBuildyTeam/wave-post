@@ -99,16 +99,27 @@ export function chatFilters(since: number): Filter[] {
 }
 
 /** Publishes this account's chat key once, so people can start chats with you. */
-export async function publishChatKey(): Promise<void> {
-  if (!ctx || !myKeys) return;
+let keyPublished = false;
+export const chatKeyPublished = (): boolean => keyPublished;
+/** Publishes this account's chat key so people can start chats with you. force: publish again now.
+ *  Returns how many relays took it (-1 when skipped because it's already out). */
+export async function publishChatKey(force = false): Promise<number> {
+  if (!ctx || !myKeys) return 0;
   const s = ctx.state();
   const me = selfPubkey(s);
-  if (!me) return;
+  if (!me) return 0;
   const flag = `chatkey-published-${me}`;
-  if (await s.host.store.get<boolean>(flag).catch(() => false)) return;
+  if (!force && (await s.host.store.get<boolean>(flag).catch(() => false))) {
+    keyPublished = true;
+    return -1;
+  }
   const ev = await ctx.sign({ kind: NOSTR_KINDS.badgeProof, created_at: now(), tags: [["d", CHAT_KEY_D], ["client", "wave-post"]], content: chatKeyContent(myKeys) });
   const ok = (await ctx.pool().publish(ev)).filter((r) => r.ok).length;
-  if (ok > 0) await s.host.store.set(flag, true);
+  if (ok > 0) {
+    await s.host.store.set(flag, true);
+    keyPublished = true;
+  }
+  return ok;
 }
 
 async function fetchChatKeys(pubkeys: string[]): Promise<Map<string, PublicChatKey>> {
@@ -124,14 +135,30 @@ async function fetchChatKeys(pubkeys: string[]): Promise<Map<string, PublicChatK
   return out;
 }
 
+/** Sends a drop-off to the Wave nodes; if no node takes it, to your other relays (still sealed, sender hidden). */
 async function drop(ev: NostrEvent): Promise<boolean> {
   if (!ctx) return false;
-  const ok = (await ctx.pool().publish(ev, nodes(ctx.state()))).filter((r) => r.ok).length;
-  return ok > 0;
+  const s = ctx.state();
+  const first = nodes(s);
+  if ((await ctx.pool().publish(ev, first)).some((r) => r.ok)) return true;
+  const rest = s.settings.relays.filter((r) => !first.includes(r));
+  return rest.length > 0 && (await ctx.pool().publish(ev, rest)).some((r) => r.ok);
 }
 
 /** Starts a chat. members: npubs or hex keys (not including you). Returns the chat id or an error text. */
+let creating = false;
+export const creatingChat = (): boolean => creating;
 export async function createChat(name: string, memberInputs: string[]): Promise<{ id?: string; error?: string }> {
+  if (creating) return { error: "already starting a chat…" };
+  creating = true;
+  try {
+    return await createChatNow(name, memberInputs);
+  } finally {
+    creating = false;
+  }
+}
+
+async function createChatNow(name: string, memberInputs: string[]): Promise<{ id?: string; error?: string }> {
   if (!ctx) return { error: "not ready" };
   const s = ctx.state();
   const me = selfPubkey(s);
@@ -154,9 +181,13 @@ export async function createChat(name: string, memberInputs: string[]): Promise<
   await save();
   rebuildBoxes();
   ctx.relive();
-  let sent = 0;
-  for (const o of others) if (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk))) sent++;
-  ctx.status(sent === others.length ? "chat started" : `chat started; ${others.length - sent} invite(s) didn't reach a node yet`);
+  // Invites go out in the background, so the window closes right away.
+  const c = ctx;
+  void (async () => {
+    let sent = 0;
+    for (const o of others) if (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk))) sent++;
+    c.status(sent === others.length ? "chat started: invites sent" : `chat started; ${others.length - sent} invite(s) didn't reach a relay, try again from the chat`);
+  })();
   return { id };
 }
 
@@ -170,10 +201,13 @@ export async function sendChat(id: string, text: string): Promise<boolean> {
   if (!chat || !key || !sk || !me || !body) return false;
   const m = makeMsg({ t: "msg", chat: id, from: me, body, prev: heads(chat) }, sk);
   addMsg(chat, m);
+  sending.add(m.id);
   chat.readAt = Math.max(chat.readAt, m.at);
   await save();
   ctx.repaint();
   const ok = await drop(msgDrop(key, m, chat.members.length === 2));
+  sending.delete(m.id);
+  ctx.repaint();
   if (!ok) {
     chat.unsent = [...new Set([...(chat.unsent ?? []), m.id])];
     await save();
@@ -293,13 +327,15 @@ export async function pollChats(windowSeconds = 0): Promise<void> {
 
 export function startChatPoll(): void {
   if (pollTimer !== null) return;
+  let tick = 0;
   pollTimer = window.setInterval(() => {
     if (Math.floor(now() / 86400) !== boxDay) {
       rebuildBoxes();
       ctx?.relive();
     }
-    void pollChats();
-  }, 45_000);
+    // Every 15 s while a chat is open, every 45 s otherwise.
+    if (openChat || ++tick % 3 === 0) void pollChats();
+  }, 15_000);
 }
 
 export function setOpenChat(id: string | null): void {
@@ -325,3 +361,39 @@ export function unreadTotal(me: string | null): number {
 }
 export const chatsReady = (): boolean => !!myKeys;
 export const chatOwner = (): string => owner;
+
+const sending = new Set<string>();
+/** Delivery of one of my messages: on its way, or not taken by any relay yet (it retries on its own). */
+export function deliveryOf(chatId: string, msgId: string): "sending" | "retrying" | "sent" {
+  if (sending.has(msgId)) return "sending";
+  return chats.get(chatId)?.unsent?.includes(msgId) ? "retrying" : "sent";
+}
+
+/** Removes a chat from this computer (the others keep theirs). */
+export async function deleteChat(id: string): Promise<void> {
+  if (!ctx || !chats.has(id)) return;
+  chats.delete(id);
+  keys.delete(id);
+  if (openChat === id) openChat = null;
+  await ctx.state().host.secrets.set(secretKey(id), null);
+  await save();
+  rebuildBoxes();
+  ctx.relive();
+}
+
+/** Sends the invites again (for people who didn't get one). */
+export async function reinvite(id: string): Promise<string> {
+  if (!ctx) return "not ready";
+  const chat = chats.get(id);
+  const key = keys.get(id);
+  const sk = ctx.secret();
+  const me = selfPubkey(ctx.state());
+  if (!chat || !key || !sk || !me) return "not ready";
+  const others = chat.members.filter((m) => m !== me);
+  const found = await fetchChatKeys(others);
+  const meta = { id: chat.id, name: chat.name, members: chat.members, creator: chat.creator, createdAt: chat.createdAt };
+  if (chat.creator !== me) return "only the person who started the chat can resend invites";
+  let sent = 0;
+  for (const o of others) if (found.has(o) && (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk)))) sent++;
+  return `invites sent to ${sent} of ${others.length}`;
+}

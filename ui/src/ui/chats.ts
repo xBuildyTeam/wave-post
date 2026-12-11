@@ -2,7 +2,7 @@
 import type { State } from "../state";
 import { authorName, selfPubkey } from "../state";
 import { escapeHtml } from "../lib/text";
-import { chatMessages, chatUnread, chatsReady, getChat, listChats, openChat } from "../chats";
+import { chatKeyPublished, chatMessages, chatUnread, chatsReady, deliveryOf, getChat, listChats, openChat } from "../chats";
 
 const ago = (at: number) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
@@ -26,7 +26,11 @@ export function renderChats(state: State): string {
     : "";
   if (openChat && getChat(openChat)) return off + renderChat(state, openChat);
   const list = listChats();
-  const top = `<div class="chat-top"><button class="btn small" data-action="modal" data-modal="chat-new">new chat</button><span class="mut">only the people in a chat can read it. messages travel sealed through wave nodes; undelivered ones expire after 7 days.</span></div>`;
+  const keyBtn = chatKeyPublished()
+    ? `<span class="mut">✓ chat key published</span> <button class="btn small ghost" data-action="publish-chat-key">publish again</button>`
+    : `<button class="btn small" data-action="publish-chat-key">publish my chat key</button>`;
+  const top = `<div class="chat-top">${keyBtn}<button class="btn small" data-action="modal" data-modal="chat-new">new chat</button></div>
+    <div class="chat-help mut">to chat: each person publishes their chat key once (button above), then one of you starts a chat with the other's npub. only the people in a chat can read it; messages travel sealed through wave nodes and undelivered ones expire after 7 days.</div>`;
   if (!list.length) return off + top + `<div class="empty">no chats yet. start one with someone who uses wave | post (up to 8 people).</div>`;
   return (
     off +
@@ -50,11 +54,13 @@ function renderChat(state: State, id: string): string {
   if (!c) return "";
   const msgs = chatMessages(id);
   const who = c.members.map((m) => (m === me ? "you" : authorName(state, m))).join(", ");
-  const head = `<div class="chat-top"><button class="btn small ghost" data-action="close-chat">← chats</button><b>${escapeHtml(chatTitle(state, id))}</b><span class="mut">${escapeHtml(who)} · private</span></div>`;
+  const sure = state.modalData?.confirmDelete === id;
+  const tools = `${c.creator === me ? `<button class="btn small ghost" data-action="chat-reinvite" data-id="${id}">resend invites</button>` : ""}<button class="btn small ghost" data-action="chat-delete" data-id="${id}">${sure ? "click again to delete from this computer" : "delete chat"}</button>`;
+  const head = `<div class="chat-top"><button class="btn small ghost" data-action="close-chat">← chats</button><b>${escapeHtml(chatTitle(state, id))}</b><span class="mut">${escapeHtml(who)} · private</span><span class="spacer"></span>${tools}</div>`;
   const body = msgs.length
     ? msgs
         .map(
-          (m) => `<div class="chat-msg${m.from === me ? " mine" : ""}"><span class="who">${escapeHtml(m.from === me ? "you" : authorName(state, m.from))} · ${ago(m.at)}</span><div class="txt">${escapeHtml(m.body).replace(/\n/g, "<br />")}</div></div>`,
+          (m) => `<div class="chat-msg${m.from === me ? " mine" : ""}"><span class="who">${escapeHtml(m.from === me ? "you" : authorName(state, m.from))} · ${ago(m.at)}${m.from === me ? ` · ${{ sending: "sending…", retrying: "not delivered yet, retrying", sent: "sent" }[deliveryOf(id, m.id)]}` : ""}</span><div class="txt">${escapeHtml(m.body).replace(/\n/g, "<br />")}</div></div>`,
         )
         .join("")
     : `<div class="empty">no messages yet. say hi.</div>`;

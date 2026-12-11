@@ -1,3 +1,4 @@
+import { npubOf } from "../lib/keys";
 // Modal markup. Handlers live in main.ts and are keyed by `state.modal`.
 import type { Post, State } from "../state";
 import { authorName } from "../state";
@@ -18,6 +19,11 @@ function shell(title: string, body: string, actions: string, hint = ""): string 
 }
 
 const cancel = `<button class="btn ghost" data-action="close-modal">cancel</button>`;
+
+function selfNpub(state: State): string {
+  const me = state.identity?.pubkey ?? state.settings.pubkey;
+  return me ? npubOf(me) : "";
+}
 
 export function renderModal(state: State): string {
   const data = state.modalData;
@@ -198,9 +204,11 @@ export function renderModal(state: State): string {
         "new private chat",
         `<p>only the people in the chat can read it, up to 8 including you. each person needs to have opened wave | post once (that publishes their chat key).</p>
          <div class="field"><span>chat name (optional)</span><input type="text" id="chat-name" maxlength="60" placeholder="wave team" /></div>
-         <div class="field"><span>people (npub, one per line)</span><textarea id="chat-members" rows="4" spellcheck="false" placeholder="npub1…"></textarea></div>
+         <div class="field"><span>you</span><input type="text" id="chat-me" value="${escapeHtml(selfNpub(state))}" readonly /></div>
+         ${Array.from({ length: Math.min(7, Math.max(1, Number(data.count ?? 1))) }, (_, i) => `<div class="field"><span>person ${i + 2} (npub)</span><input type="text" id="chat-m${i + 1}" spellcheck="false" autocomplete="off" placeholder="npub1…" /></div>`).join("")}
+         ${Number(data.count ?? 1) < 7 ? `<button class="btn small ghost" data-action="chat-add-person">+ add person</button>` : `<p class="mut">that's the most: 8 people including you.</p>`}
          <div class="err" id="modal-err"></div>`,
-        `${cancel}<button class="btn" data-action="create-chat">start chat</button>`,
+        `${cancel}<button class="btn" data-action="create-chat" ${data.creating ? "disabled" : ""}>${data.creating ? "starting…" : "start chat"}</button>`,
       );
     }
 

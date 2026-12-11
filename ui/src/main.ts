@@ -4,7 +4,7 @@
 import "./styles.css";
 import type { Host, NostrEvent } from "./host/types";
 import { createWebHost } from "./host/web";
-import { setOpenChat, sendChat, createChat, openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
+import { setOpenChat, sendChat, createChat, deleteChat, reinvite, openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
 import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
@@ -927,11 +927,79 @@ async function handleAction(action: string, el: HTMLElement): Promise<void> {
       return;
     }
 
+    case "chat-add-person":
+      state.modalData = { ...state.modalData, count: String(Math.min(7, Number(state.modalData.count ?? 1) + 1)) };
+      render();
+      return;
+
+    case "publish-chat-key": {
+      setStatus("publishing your chat key…");
+      render();
+      const n = await publishChatKey(true);
+      setStatus(n > 0 ? `chat key published to ${n} relay${n === 1 ? "" : "s"}. now start a chat or wait for one.` : "couldn't publish your chat key: no relay took it. check the network page.");
+      render();
+      return;
+    }
+
+    case "chat-delete": {
+      if (!data.id) return;
+      if (state.modalData.confirmDelete !== data.id) {
+        state.modalData = { ...state.modalData, confirmDelete: data.id };
+        render();
+        return;
+      }
+      state.modalData = {};
+      await deleteChat(data.id);
+      setStatus("chat deleted from this computer");
+      render();
+      return;
+    }
+
+    case "chat-reinvite": {
+      if (!data.id) return;
+      setStatus("resending invites…");
+      render();
+      setStatus(await reinvite(data.id));
+      render();
+      return;
+    }
+
+    case "copy-npub": {
+      const me = selfPubkey(state);
+      if (!me) return;
+      const text = npubOf(me);
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch { ok = false; }
+        ta.remove();
+      }
+      setStatus(ok ? "your npub is copied. paste it to the person you want to chat with." : `your npub: ${text}`);
+      render();
+      return;
+    }
+
     case "create-chat": {
-      const members = value("chat-members").split(/[\s,]+/).filter(Boolean);
+      if (state.modalData.creating) return;
+      const members = Array.from({ length: 7 }, (_, i) => value(`chat-m${i + 1}`)).filter(Boolean);
+      state.modalData = { ...state.modalData, creating: "1" };
+      render();
       const r = await createChat(value("chat-name"), members);
-      if (r.error) return modalError(r.error);
+      state.modalData = { ...state.modalData, creating: "" };
+      if (r.error) {
+        render();
+        return modalError(r.error);
+      }
       state.modal = null;
+      state.modalData = {};
       state.view = "chats";
       setOpenChat(r.id ?? null);
       render();
@@ -1773,7 +1841,7 @@ async function boot(): Promise<void> {
     },
     repaint: () => { scheduleStatusWrite(); scheduleRepaint(); },
     status: (t) => { setStatus(t); render(); },
-    relive: () => { if (!state.loading) startLive(); },
+    relive: () => startLive(),
     resolve: (x) => resolvePubkey(x),
   });
   pool = new RelayPool(settings.relays);

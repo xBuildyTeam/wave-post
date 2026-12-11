@@ -59,7 +59,7 @@ export function renderRail(state: State): string {
     <div class="me">
       signed in as<br />
       <span class="name">${escapeHtml(name)}</span><br />
-      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))}<br />` : `<button class="btn signin" data-action="modal" data-modal="key-new">sign in or create a key</button><br />`}
+      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))} <button class="btn tiny ghost" data-action="copy-npub" title="copy your npub to share it">copy npub</button><br />` : `<button class="btn signin" data-action="modal" data-modal="key-new">sign in or create a key</button><br />`}
       ${route}
     </div>`;
 }
@@ -243,6 +243,7 @@ export function renderFooter(state: State): string {
     <span><b>/</b> search</span>
     <span><b>m</b> mute</span>
     <span><b>?</b> help</span>
+    ${state.status ? `<span class="status-msg">${escapeHtml(state.status)}</span>` : ""}
     <span class="spacer"></span>
     <span>key ${theme}</span>
     <span>theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>`;

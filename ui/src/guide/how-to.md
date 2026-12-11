@@ -31,7 +31,7 @@ Click 👍 under a post (or select it and press l) to like it; click again to ta
 
 ## Private chats
 
-Open chats in the sidebar (g c) and click new chat. Add people by their npub, up to 8 including you. Each person needs to have opened Wave | Post once, which publishes their chat key. Only the people in a chat can read it: messages are sealed with post-quantum encryption (ML-KEM-1024 with P-384, like Wave Vault), signed, and chained, so everyone sees the same order and any change or gap shows. New messages appear on their own while the app is open; there's nothing to refresh. Chats live only on members' computers. Your key backup also restores your chat keys, but not old messages.
+Open chats in the sidebar (g c). Each person clicks publish my chat key once. Then one of you clicks new chat and adds the others' npubs, one per field, up to 8 people including you (your own npub is filled in). To share your npub, use copy npub under signed in as. Your own messages show sending, sent, or not delivered yet (it retries on its own). You can resend invites or delete a chat from this computer in the chat's header. Only the people in a chat can read it: messages are sealed with post-quantum encryption (ML-KEM-1024 with P-384, like Wave Vault), signed, and chained, so everyone sees the same order and any change or gap shows. New messages appear on their own while the app is open; there's nothing to refresh. Chats live only on members' computers. Your key backup also restores your chat keys, but not old messages.
 
 ## Wave nodes
 
