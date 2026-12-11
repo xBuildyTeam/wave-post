@@ -22,7 +22,7 @@ export function renderChats(state: State): string {
   if (!me) return `<div class="empty">sign in to use private chats.</div>`;
   if (!chatsReady()) return `<div class="empty">private chats need your key on this computer (unlock your account first).</div>`;
   const off = state.network.mode === "private" && !state.network.privateReady
-    ? `<div class="chat-top"><span class="warn">private route is off, so chats can't send or receive yet. start it on the network page (on Windows, open Tor Browser first) or connect directly.</span></div>`
+    ? `<div class="chat-top"><span class="warn">private route is off, so chats can't send or receive yet. start it on the network page (Wave desktop on Windows starts its own Tor) or connect directly.</span></div>`
     : "";
   if (openChat && getChat(openChat)) return off + renderChat(state, openChat);
   const list = listChats();
