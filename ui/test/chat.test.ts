@@ -80,3 +80,12 @@ describe("private chats", () => {
     expect(watchMailboxes(k1, 1765400000)).toContain(mailbox(k1, d - 7));
   });
 });
+
+import { storeKey, keyFlag, chatSecretKey } from "../src/chats";
+describe("chat storage keys", () => {
+  it("fit Wave desktop's store key rule (max 64 chars)", () => {
+    const re = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+    const pk = "f".repeat(64);
+    for (const k of [storeKey(pk), keyFlag(pk), chatSecretKey("a".repeat(32))]) expect(re.test(k)).toBe(true);
+  });
+});

@@ -37,13 +37,19 @@ const chats = new Map<string, Chat>();
 const keys = new Map<string, Uint8Array>();
 const boxes = new Map<string, string>(); // mailbox -> chat id ("" = my invites)
 const handled = new Set<string>();
+const waiting = new Map<string, NostrEvent>(); // drop-offs for mailboxes not known yet
 let boxDay = 0;
 let pollTimer: number | null = null;
 let lastPoll = 0;
 export let openChat: string | null = null;
 
 const now = () => Math.floor(Date.now() / 1000);
-const storeKey = (pk: string) => `chats-v1-${pk}`;
+// Store keys stay short: Wave desktop only accepts keys up to 64 characters (a full pubkey made them longer,
+// so saving failed there and new chats never got their mailboxes).
+export const storeKey = (pk: string) => `chats-v2-${pk.slice(0, 32)}`;
+const oldStoreKey = (pk: string) => `chats-v1-${pk}`;
+export const keyFlag = (pk: string) => `chatkey-pub-${pk.slice(0, 32)}`;
+export const chatSecretKey = (id: string) => `chat-${id}`;
 const secretKey = (id: string) => `chat-${id}`;
 const nodes = (s: State) => {
   const onion = s.settings.relays.filter((r) => /\.onion(:\d+)?(\/|$)/.test(r));
@@ -65,7 +71,11 @@ function rebuildBoxes(): void {
 async function save(): Promise<void> {
   if (!ctx || !owner) return;
   const list = [...chats.values()];
-  await ctx.state().host.store.set(storeKey(owner), { v: 1, chats: list });
+  try {
+    await ctx.state().host.store.set(storeKey(owner), { v: 1, chats: list });
+  } catch (e) {
+    ctx.status(`couldn't save chats on this computer: ${String(e).slice(0, 80)}`);
+  }
 }
 
 /** Loads this account's chats (call after sign-in or an account switch). */
@@ -81,7 +91,9 @@ export async function loadChats(): Promise<void> {
   owner = me ?? "";
   myKeys = sk && sk.length === 32 ? chatKeysFrom(sk) : null;
   if (!me) return rebuildBoxes();
-  const stored = await s.host.store.get<{ v: 1; chats: Chat[] }>(storeKey(me)).catch(() => null);
+  const stored =
+    (await s.host.store.get<{ v: 1; chats: Chat[] }>(storeKey(me)).catch(() => null)) ??
+    (await s.host.store.get<{ v: 1; chats: Chat[] }>(oldStoreKey(me)).catch(() => null));
   for (const c of stored?.chats ?? []) {
     const k = await s.host.secrets.get(secretKey(c.id)).catch(() => null);
     if (!k || !/^[0-9a-f]{64}$/.test(k)) continue;
@@ -134,7 +146,7 @@ export async function publishChatKey(force = false): Promise<number> {
   const s = ctx.state();
   const me = selfPubkey(s);
   if (!me) return 0;
-  const flag = `chatkey-published-${me}`;
+  const flag = keyFlag(me);
   if (!force && (await s.host.store.get<boolean>(flag).catch(() => false))) {
     keyPublished = true;
     return -1;
@@ -250,12 +262,25 @@ async function sendControl(chat: Chat, t: "need" | "heads", body: string): Promi
   await drop(msgDrop(key, makeMsg({ t, chat: chat.id, from: me, body, prev: [] }, sk), false));
 }
 
+/** Drop-offs that arrived before their chat was known: try them again now. */
+async function retryWaiting(): Promise<void> {
+  const list = [...waiting.values()];
+  waiting.clear();
+  for (const ev of list) await handleDrop(ev);
+}
+
 /** Handles a drop-off from a relay. Returns true when something new showed up. */
 export async function handleDrop(ev: NostrEvent): Promise<boolean> {
   if (!ctx || handled.has(ev.id) || ev.kind !== DROP_KIND || !isVerifiedEvent(ev)) return false;
-  handled.add(ev.id);
   const box = ev.tags.find((t) => t[0] === "m")?.[1] ?? "";
-  if (!boxes.has(box)) return false;
+  if (!boxes.has(box)) {
+    // Not for a chat this device knows yet. It may be for a chat whose invite hasn't been read yet
+    // (both can arrive in the same batch, in any order), so keep it to try again after a new chat.
+    if (waiting.size < 500) waiting.set(ev.id, ev);
+    return false;
+  }
+  handled.add(ev.id);
+  waiting.delete(ev.id);
   const s = ctx.state();
   const me = selfPubkey(s);
   if (!me) return false;
@@ -266,10 +291,11 @@ export async function handleDrop(ev: NostrEvent): Promise<boolean> {
     if (!inv || chats.has(inv.meta.id)) return false;
     chats.set(inv.meta.id, { ...inv.meta, msgs: {}, readAt: 0 });
     keys.set(inv.meta.id, inv.chatKey);
-    await s.host.secrets.set(secretKey(inv.meta.id), bytesToHex(inv.chatKey));
-    await save();
     rebuildBoxes();
+    await s.host.secrets.set(secretKey(inv.meta.id), bytesToHex(inv.chatKey)).catch((e) => ctx?.status(`couldn't keep the chat key: ${String(e).slice(0, 60)}`));
+    await save();
     ctx.relive();
+    void retryWaiting();
     ctx.status(`${authorName(s, inv.meta.creator)} added you to a private chat`);
     ctx.repaint();
     // Pull anything already sent in it.
