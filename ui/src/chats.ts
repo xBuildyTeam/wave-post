@@ -206,6 +206,7 @@ async function createChatNow(name: string, memberInputs: string[]): Promise<{ id
   ctx.relive();
   // Invites go out in the background, so the window closes right away.
   const c = ctx;
+  c.status("chat started: sending invites…");
   void (async () => {
     let sent = 0;
     for (const o of others) if (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk))) sent++;
