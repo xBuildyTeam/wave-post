@@ -23,12 +23,15 @@ export class RelayPool {
   private relays: string[];
   private lingering: string[] = [];
   private liveId: string | null = null;
-  constructor(relays: string[]) { this.relays = [...relays]; wire(); }
+  private synced = false;
+  // Wave keeps its own relay list per dApp (empty the first time), so hand it ours right away;
+  // otherwise Wave connects to nothing and every relay stays down.
+  constructor(relays: string[]) { this.relays = [...relays]; wire(); void wave().nostr.setRelays(this.relays).catch(() => undefined); }
   get urls(): readonly string[] { return this.relays; }
   setRelays(relays: string[]): void {
     const same = relays.length === this.relays.length && relays.every((r, i) => r === this.relays[i]);
     this.relays = [...relays];
-    if (!same) void wave().nostr.setRelays(relays).catch(() => undefined);
+    if (!same || !this.synced) { this.synced = true; void wave().nostr.setRelays(relays).catch(() => undefined); }
   }
   /** Wave reports relay counts, not each relay; a relay counts as up once any answered. */
   status(): Map<string, boolean> { return new Map(this.relays.map((r) => [relayKey(r), answered])); }
