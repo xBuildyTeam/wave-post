@@ -12,7 +12,7 @@ On Nostr your key is your account. There's no password and no server account. Cl
 Losing your key means losing the account, and nobody can recover it. Right after creating a key, Wave | Post shows it once: copy it somewhere safe, or save an encrypted backup file with a passphrase from Settings > backup key. You can also lock the app with a passphrase so the key is stored encrypted.
 
 ## Reading without signing in
-You can read Home, Everyone and RSS feeds without a key. Signing in is only needed to post, reply, follow, mute or edit your profile.
+You can read Global and RSS feeds without a key. Signing in is only needed to post, reply, follow, mute or edit your profile.
 
 ## Posting and replying
 Press n (or click the box at the top) to write a post, then press Enter or click post. Before sending, Wave | Post spends a couple of seconds stamping the post with proof of work, which makes spam expensive. Select a post with j and k and press r to reply. Posts are public and copies can't be recalled; a delete is only a request that relays may ignore.
@@ -20,8 +20,11 @@ Press n (or click the box at the top) to write a post, then press Enter or click
 ## More than one account
 You can keep several accounts on one computer, for example your own and a news or project account. Open Settings, find accounts on this computer and choose add account to create or import one. Switch shows that account's feed and posts as it; the composer shows which account you're posting as. The passphrase lock works with one account only.
 
-## Your profile
-Open profile (g p) and choose edit profile to set your name and bio. Saving publishes your profile to the relays, so it takes effect everywhere on Nostr.
+## Set or change your name (profile)
+Your name comes from your Nostr profile. To set it, open Settings (comma) or profile (g p), choose edit profile, type your name and bio, and press publish. That publishes your profile to the relays, so your name shows on your posts for everyone, here and in other Nostr apps. It can take a minute to reach every relay.
+
+## Why does my name show as a short code?
+If a name like 5e9406…78d8 shows instead of yours, your profile isn't on the relays yet: a new account, or an account made in Wave or another app that never published one. Your own screens show your account name in the meantime, but other people see the short code until you publish. Fix it with Settings > edit profile > publish. Changing a name later works the same way: edit profile and publish again.
 
 ## The feeds
 Global is every public post the relays send, with spam filtered on your computer (g g). The switch at the top of Global picks all nostr (everything) or wave (only posts made with Wave | Post). For You ranks posts from the people you follow, the people they follow and Wave News by what you like: authors you've liked or replied to, topics in posts you liked, and likes from people you follow, with newer posts first (g h). Each post shows why it's there. The ranking runs only on your computer; reset it in Settings with reset my feed. Following shows only people you follow, newest first (g f). Mentions shows replies and mentions of you. Feeds (RSS) shows RSS, Atom and JSON feeds you add.
@@ -68,7 +71,7 @@ Wave badges are proofs minted on Theta. A profile badge links your Nostr key to 
 On Omarchy, open Wave | Post from the app launcher or run wave-post in a terminal. In Wave desktop, open the dApps app, go to Official Wave apps and choose Wave | Post. It opens in its own window.
 
 ## Keyboard shortcuts
-j and k move, n writes a post, r replies, m mutes, / searches, g h goes home, g f following, g m mentions, g c chats, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
+j and k move, n writes a post, r replies, m mutes, / searches, g g global, g h for you, g f following, g m mentions, g c chats, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
 
 ## Getting help from Wavey
 Click wavey · help in the sidebar or press w, then ask in your own words. Wavey answers from this guide and from its knowledge cards on Theta, and says where each answer came from. In Wave desktop Wavey writes the answer with your own AI, using the same sources. The topic buttons under the chat ask a topic for you.
