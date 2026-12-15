@@ -87,6 +87,8 @@ const packet = {
   problems,
 };
 fs.writeFileSync(path.join(outDir, "PACKET.json"), JSON.stringify(packet, null, 2) + "\n");
+const guide = path.join(root, "..", "docs", "dapp-mint.md");
+if (fs.existsSync(guide)) fs.copyFileSync(guide, path.join(outDir, "MINT.md"));
 console.log(`\n${NAME} dApp packet ${version}${commit ? ` (${commit})` : ""}: ${list.length} files, ${total.toLocaleString()} bytes, ${packet.totals.toMint} to mint, ${packet.totals.reused} reused`);
 for (const f of list) console.log(`  ${f.action === "mint" ? "mint " : "reuse"} ${f.path.padEnd(12)} ${String(f.bytes).padStart(6)} B  ${f.sha256.slice(0, 12)}`);
 if (problems.length) { console.error("\nPROBLEMS:\n  " + problems.join("\n  ")); process.exit(1); }
