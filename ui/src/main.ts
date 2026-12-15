@@ -10,7 +10,8 @@ import { app } from "./appctx";
 import { loadEngagement, openThread, toggleLike, verifyBadges, threadReturn, rootOf } from "./engage";
 export { openThread, toggleLike, threadReturn, askWavey, scrollWavey, ensureWaveyCards };
 import { onKeyDown, askWavey, scrollWavey, ensureWaveyCards } from "./keyboard";
-import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, DROP_KIND, CHATS_AVAILABLE, localSigner } from "./chats";
+import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, chatsReady, DROP_KIND, CHATS_AVAILABLE, localSigner } from "./chats";
+import { waveChatSigner } from "./dapp/chat-signer";
 import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
@@ -137,6 +138,32 @@ let lastShape = "";
    dialog or the sidebar under the pointer. */
 let limitView = "";
 
+/* ---------- chats ----------
+   Chats open when the chats page is opened: in the dApp that is the moment Wave asks whether the app may use the
+   account's chat keys, so nothing asks at start. Loading them publishes this account's chat key, tells the others
+   where this device is, and starts the checks. */
+let chatsLoading = false;
+export async function ensureChats(force = false): Promise<void> {
+  if (!CHATS_AVAILABLE || chatsLoading) return;
+  const me = selfPubkey(state);
+  if (!me) return;
+  if (!force && chatsReady() && chatOwner() === me) return;
+  chatsLoading = true;
+  try {
+    await loadChats();
+    if (chatsReady()) {
+      void publishChatKey().catch(() => undefined);
+      void afterLoad().catch(() => undefined);
+      startChatPoll();
+      // The first load had no chat mailboxes to watch: load again now that the chats are here.
+      if (state.settings.consent && !state.locked && !state.loading) void connectAndLoad();
+    }
+  } finally {
+    chatsLoading = false;
+  }
+  render();
+}
+
 export function render(): void {
   const view = state.view;
   if (view !== limitView) {
@@ -155,11 +182,8 @@ export function render(): void {
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
   else if (view === "chats") {
-    // The key can arrive after chats first loaded (unlock, slow keychain): load them again then.
-    if (!DAPP && CHATS_AVAILABLE && needsReload() && !chatReloading) {
-      chatReloading = true;
-      void loadChats().then(() => { chatReloading = false; render(); });
-    }
+    // Chats open on this page. In the dApp Wave asks for the chat keys here, the first time only.
+    if (CHATS_AVAILABLE && needsReload() && !chatsLoading) void ensureChats();
     body = renderChats(state);
   }
   else if (view === "thread") body = renderThread(state);
@@ -381,8 +405,9 @@ function relayStatusRefresh(): void {
 }
 
 export async function connectAndLoad(): Promise<void> {
-  // Chats load from this computer even while the route is off (they just can't send or receive yet).
-  if (!DAPP && CHATS_AVAILABLE && (chatOwner() !== (selfPubkey(state) ?? "") || needsReload())) await loadChats();
+  // Chats load from this computer even while the route is off (they just can't send or receive yet). In the
+  // dApp they open from the chats page (ensureChats), where Wave asks first.
+  if (CHATS_AVAILABLE && !DAPP && (chatOwner() !== (selfPubkey(state) ?? "") || needsReload())) await loadChats();
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
     // Never keep or open relay connections while the private route is down.
@@ -434,7 +459,7 @@ export async function connectAndLoad(): Promise<void> {
   void verifyBadges();
   void loadEngagement();
   startLive();
-  if (!DAPP && CHATS_AVAILABLE) {
+  if (CHATS_AVAILABLE && chatsReady()) {
     void publishChatKey().catch(() => undefined);
     void afterLoad().catch(() => undefined);
     startChatPoll();
@@ -485,7 +510,6 @@ function releasePointer(): void {
 
 /** Keeps an open chat scrolled to the newest message when you're already near the bottom. */
 let chatStick = true;
-let chatReloading = false;
 function scrollChatToEnd(force = true): void {
   const list = root?.querySelector("#list");
   if (!list) return;
@@ -812,7 +836,7 @@ function startFeedTimer(): void {
 /* ---------- input ---------- */
 
 function registerApp(): void {
-  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList, scrollChatToEnd, scheduleStatusWrite, scheduleCacheSave, scheduleRepaint, publish, modalIsSticky });
+  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureChats, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList, scrollChatToEnd, scheduleStatusWrite, scheduleCacheSave, scheduleRepaint, publish, modalIsSticky });
   Object.defineProperties(app, {
     state: { get: () => state },
     pool: { get: () => pool },
@@ -828,10 +852,12 @@ async function boot(): Promise<void> {
   const settings = await loadSettings(host);
   state = createState(host, settings);
   registerApp();
-  if (!DAPP) initChats({
+  initChats({
     state: () => state,
     pool: () => pool,
+    // This computer's key in the app; in the dApp Wave keeps the key and signs the chat text (WDP 0.5).
     signer: () => {
+      if (DAPP) return waveChatSigner();
       const sk = state.identity?.secretKey;
       return sk && sk.length === 32 ? localSigner(sk) : null;
     },

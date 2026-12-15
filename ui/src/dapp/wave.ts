@@ -1,4 +1,4 @@
-// window.wave inside a Wave dApp (WDP 0.4, xBuildyTeam/wave-dapps runtime/wdp.js clientShim).
+// window.wave inside a Wave dApp (WDP 0.5, xBuildyTeam/wave-dapps runtime/wdp.js clientShim).
 import type { NostrEvent } from "../host/types";
 export interface WaveAccount { pubkey: string; name: string }
 export interface WaveBridge {
@@ -18,6 +18,15 @@ export interface WaveBridge {
     relays(): Promise<{ url: string; read: boolean; write: boolean }[]>;
     setRelays(relays: (string | { url: string; read?: boolean; write?: boolean })[]): Promise<boolean>;
     route(): Promise<{ private: boolean; ready?: boolean; label: string }>;
+    /** WDP 0.5 "chat": the 112-byte chat seed derived from the account key (base64), after the person allows it. */
+    chatSeed(): Promise<string>;
+    /** WDP 0.5 "chat": a signature with the account key over the chat text the host builds from these fields. */
+    chatSign(what: "msg" | "meta", data: Record<string, unknown>): Promise<{ pubkey: string; sig: string }>;
+  };
+  /** WDP 0.5 "agent": offer a few tools to Wave's assistant and answer its calls ("agent.call" events). */
+  agent: {
+    offer(tools: Array<{ name: string; description: string; params?: object; write?: boolean }>): Promise<string[]>;
+    result(call: string, ok: boolean, data: unknown): Promise<boolean>;
   };
   on(event: string, f: (data: any) => void): void;
 }

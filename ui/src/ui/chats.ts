@@ -2,7 +2,7 @@
 import type { State } from "../state";
 import { authorName, selfPubkey } from "../state";
 import { escapeHtml } from "../lib/text";
-import { chatKeyPublished, lastKeyCheck, chatMessages, chatUnread, chatsReady, deliveryOf, getChat, listChats, openChat } from "../chats";
+import { chatKeyPublished, lastKeyCheck, chatMessages, chatUnread, chatsError, chatsReady, deliveryOf, getChat, listChats, openChat } from "../chats";
 
 const ago = (at: number) => {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - at);
@@ -20,7 +20,11 @@ function chatTitle(state: State, id: string): string {
 export function renderChats(state: State): string {
   const me = selfPubkey(state);
   if (!me) return `<div class="empty">sign in to use private chats.</div>`;
-  if (!chatsReady()) return `<div class="empty">private chats need your key on this computer (unlock your account first).</div>`;
+  if (!chatsReady()) {
+    // No account key here, or Wave didn't allow the chat keys yet.
+    const why = chatsError() ?? "private chats need your key on this computer (unlock your account first).";
+    return `<div class="empty">${escapeHtml(why)}<div class="row" style="justify-content:center;margin-top:8px"><button class="btn small" data-action="chats-retry">try again</button></div></div>`;
+  }
   const off = state.network.mode === "private" && !state.network.privateReady
     ? `<div class="chat-top"><span class="warn">private route is off, so chats can't send or receive yet. start it on the network page (Wave desktop on Windows starts its own Tor) or connect directly.</span></div>`
     : "";

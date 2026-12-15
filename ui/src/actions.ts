@@ -23,6 +23,7 @@ export async function handleAction(action: string, el: HTMLElement): Promise<voi
     connectAndLoad,
     currentRelays,
     dropAgentDraft,
+    ensureChats,
     ensureWaveyCards,
     modalError,
     openThread,
@@ -177,6 +178,12 @@ export async function handleAction(action: string, el: HTMLElement): Promise<voi
       state.modalData = { ...state.modalData, count: String(Math.min(7, Number(state.modalData.count ?? 1) + 1)) };
       render();
       return;
+
+    case "chats-retry": {
+      // After a refusal (Wave) or a missing key: try opening chats again.
+      await ensureChats(true);
+      return;
+    }
 
     case "publish-chat-key": {
       if (state.modalData.keyBusy) return;

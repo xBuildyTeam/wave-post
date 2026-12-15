@@ -5,8 +5,12 @@
 //
 // The post/ folder is a Wave dApp folder (wave.dapp.json + files): Wave desktop can run it before
 // anything is minted, and its Mint code step mints exactly these files. Each file is one public card
-// (16 KB max), the manifest (wave.dappbundle/1) lists every file's sha256, and the listing pins the
-// manifest. Files that didn't change since the previous packet keep their old cards (no re-mint).
+// (16 KB max, 24 files, 256 KB in all: WDP 0.5), the manifest (wave.dappbundle/1) lists every file's
+// sha256, and the listing pins the manifest. Files that didn't change since the previous packet keep
+// their old cards (no re-mint).
+//
+// Every file is also scanned before the packet is written: cards are public, so a key, a seed phrase or a
+// token must never end up in one (Wave OS refuses such bundles too).
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -14,8 +18,9 @@ import { execSync } from "node:child_process";
 
 const LABEL = "post";
 const NAME = "wave | post";
-const PERMISSIONS = ["nostr", "storage", "cards", "files"];
-const LIMITS = { files: 16, fileBytes: 16384, totalBytes: 163840 };
+const PERMISSIONS = ["nostr", "storage", "cards", "files", "chat", "agent"];
+const LIMITS = { files: 24, fileBytes: 16384, totalBytes: 262144 };
+const WDP = "0.5";
 const root = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 const args = process.argv.slice(2);
 const prevPath = args.includes("--prev") ? args[args.indexOf("--prev") + 1] : null;
@@ -53,6 +58,20 @@ const files = { "index.html": index, "loader.js": loader };
 for (const f of fs.readdirSync(dist)) files[f] = fs.readFileSync(path.join(dist, f), "utf8");
 const type = (f) => (f.endsWith(".html") ? "text/html" : f.endsWith(".js") ? "text/javascript" : f.endsWith(".css") ? "text/css" : "text/plain");
 
+// Cards are public. These patterns must never match a file we mint: a 64-hex key on a line that talks about
+// secrets, a seed phrase alone on a line, a JWT, or a cloud/API key.
+const SECRET_WORDS = /(priv\s?key|private\s?key|secret|mnemonic|seed phrase)/i;
+const HEX64 = /\b[0-9a-f]{64}\b/;
+const SCAN = [
+  ["a 64-hex value on a line about a secret", (line) => SECRET_WORDS.test(line) && HEX64.test(line)],
+  ["a seed phrase on its own line", (line) => /^[\s"'`,]*([a-z]{3,8}[ "'`,]+){11,23}[a-z]{3,8}[\s"'`,]*$/.test(line)],
+  ["a JWT", (line) => /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/.test(line)],
+  ["an AWS key id", (line) => /\bAKIA[0-9A-Z]{16}\b/.test(line)],
+  ["a stripe-style secret key", (line) => /\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{16,}/.test(line)],
+  ["an api key assignment", (line) => /\b(api[_-]?key|apikey|access[_-]?token|secret[_-]?key)\b\s*[:=]\s*["'`][^"'`]{16,}/i.test(line)],
+];
+const scan = (p, text) => SCAN.flatMap(([what, hit]) => text.split("\n").flatMap((line, i) => (hit(line) ? [`${p}:${i + 1} looks like ${what}`] : [])));
+
 const prev = prevPath ? JSON.parse(fs.readFileSync(prevPath, "utf8")) : null;
 const prevBySha = new Map((prev?.files ?? []).filter((f) => f.ref).map((f) => [f.sha256, f.ref]));
 const problems = [];
@@ -61,6 +80,7 @@ const list = Object.keys(files).sort((a, b) => (a === "index.html" ? -1 : b === 
   fs.writeFileSync(path.join(appDir, p), text);
   const n = bytes(text);
   if (n > LIMITS.fileBytes) problems.push(`${p} is ${n} bytes (max ${LIMITS.fileBytes})`);
+  problems.push(...scan(p, text));
   const h = sha(text);
   const reuse = prevBySha.get(h);
   return { path: p, type: type(p), bytes: n, sha256: h, tags: ["dapps:file", `dappfile:${LABEL}`], ...(reuse ? { ref: reuse, action: "reuse" } : { action: "mint" }) };
@@ -69,7 +89,7 @@ const total = list.reduce((s, f) => s + f.bytes, 0);
 if (list.length > LIMITS.files) problems.push(`${list.length} files (max ${LIMITS.files})`);
 if (total > LIMITS.totalBytes) problems.push(`${total} bytes in total (max ${LIMITS.totalBytes})`);
 
-fs.writeFileSync(path.join(appDir, "wave.dapp.json"), JSON.stringify({ label: LABEL, name: NAME, version, entry: "index.html", permissions: PERMISSIONS }, null, 2) + "\n");
+fs.writeFileSync(path.join(appDir, "wave.dapp.json"), JSON.stringify({ label: LABEL, name: NAME, version, entry: "index.html", api: "wave.dappapi/1", wdp: WDP, permissions: PERMISSIONS }, null, 2) + "\n");
 const packet = {
   schema: "wave.dapppacket/1",
   label: LABEL,
@@ -77,7 +97,7 @@ const packet = {
   version,
   commit,
   api: "wave.dappapi/1",
-  wdp: "0.4",
+  wdp: WDP,
   entry: "index.html",
   permissions: PERMISSIONS,
   files: list,

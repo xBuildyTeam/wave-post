@@ -4,13 +4,21 @@
 import type { CardInfo, Host } from "../host/types";
 import { wave } from "./wave";
 
-const keyOf = (k: string) => k.replace(/[^\w.:-]/g, "_").slice(0, 64);
+const keyOf = (k: string) => k.replace(/[^\w.:-]/g, "_").slice(0, 60);
 
 export function createWdpHost(): Host {
   const w = wave();
   return {
     kind: "wave-dapp",
-    secrets: { get: async () => null, set: async () => undefined }, // keys live in Wave, never here
+    // Account keys live in Wave, never here. The only things kept in this dApp's own storage are the 32-byte
+    // chat keys for the chats on this device (they can also be derived again from Wave's chat seed).
+    secrets: {
+      get: async (k: string) => (await w.storage.get<string>(`sec.${keyOf(k)}`).catch(() => null)) ?? null,
+      set: async (k: string, v: string | null) => {
+        if (v == null) await w.storage.remove(`sec.${keyOf(k)}`).catch(() => undefined);
+        else await w.storage.set(`sec.${keyOf(k)}`, v).catch(() => undefined);
+      },
+    },
     store: {
       get: async <T,>(k: string) => (await w.storage.get<T>(keyOf(k)).catch(() => null)) ?? null,
       set: async (k: string, v: unknown) => { await w.storage.set(keyOf(k), v).catch(() => undefined); },

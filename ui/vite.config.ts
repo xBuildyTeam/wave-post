@@ -8,17 +8,25 @@ const root = new URL(".", import.meta.url).pathname;
 const r = (p: string) => root + p;
 
 const SECTIONS: Array<[string, RegExp]> = [
-  ["vendor", /node_modules/],
+  // The post-quantum chat keys and the curve code come from a few packages; each gets its own card so no
+  // section goes over the 16 KB one.
+  ["kem", /post-quantum/],
+  ["curve-nist", /@noble\/curves\/(nist|secp256k1)/],
+  ["curve-weier", /@noble\/curves\/abstract\/weierstrass/],
+  ["curve-mod", /@noble\/curves/],
+  ["hash", /@noble\/hashes/],
+  ["cipher", /@noble\/ciphers/],
   ["guide", /src\/guide\//],
   ["wavey", /src\/ui\/wavey\.ts/],
   ["views", /src\/ui\/views\.ts/],
   ["modals", /src\/ui\/modals\.ts/],
   ["actions", /src\/actions\.ts/],
-  ["engage", /src\/engage\.ts/],
-  ["keys", /src\/(keyboard\.ts|ui\/chats\.ts)/],
+  ["keys", /src\/(keyboard\.ts|engage\.ts|ui\/chats\.ts)/],
   ["render", /src\/ui\/render\.ts/],
   // layers, so sections only depend downward: base <- lib <- core <- screens/app
-  ["base", /src\/(appctx\.ts|config\.ts|lib\/(text|keys|relayLabel|theme)\.ts|dapp\/shims\/)/],
+  ["base", /(node_modules|src\/(appctx\.ts|config\.ts|lib\/(text|keys|relayLabel|theme)\.ts|dapp\/shims\/))/],
+  ["chatkeys", /src\/lib\/chat\/crypto\.ts/],
+  ["chat", /src\/(chats\.ts|lib\/chat\/|dapp\/chat-signer\.ts)/],
   ["lib", /src\/lib\//],
   ["core", /src\/(state\.ts|dapp\/)/],
 ];
@@ -55,7 +63,6 @@ export default defineConfig(({ mode }) => {
         { find: /^nostr-tools\/nip49$/, replacement: r("src/dapp/shims/nip49.ts") },
         { find: /^nostr-tools\/nip13$/, replacement: r("src/dapp/shims/nip13.ts") },
         { find: /^\.\/lib\/relays$/, replacement: r("src/dapp/relays.ts") },
-        { find: /^\.\.?\/chats$/, replacement: r("src/dapp/shims/chats.ts") },
         { find: /^\.\/lib\/pow$/, replacement: r("src/dapp/shims/pow.ts") },
         { find: /^\.\/pow$/, replacement: r("src/dapp/shims/pow.ts") },
         { find: /^\.\/host\/(web|tauri)$/, replacement: r("src/dapp/shims/hosts.ts") },
