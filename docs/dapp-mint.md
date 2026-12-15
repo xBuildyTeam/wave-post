@@ -1,45 +1,39 @@
 # Minting wave | post as a Wave dApp (post.dapps.theta)
 
-This packet is the whole app as it runs inside Wave: 16 files, about 130 KB, each file one public card
-(16 KB max). Keys and relays stay in Wave (WDP 0.4 "nostr" permission); private chats are not in the dApp yet.
+The packet is the whole app as it runs inside Wave: 16 code files plus wave.dapp.json, about 130 KB, each file
+one public card (16 KB max). Keys and relays stay in the host app (WDP 0.4 "nostr" permission). Private chats
+are not in the dApp yet.
 
-## What you need
-- Wave desktop **0.1.0-dev.60 or newer** (WDP 0.4 + Mint code).
-- The **treasury wallet** (0xcb20…1894) unlocked in Wave desktop. dapps.theta names are owned by the treasury,
-  and Wave only runs code minted by the name's owner or Wave's signer.
-- About **55 TFUEL** (the plan in step 4 shows the real number before anything is sent).
-- **Dry run off** in the wallet when you mint for real.
+Minting runs in **Wave OS** with Wave's official signer (the wallet Wave OS already holds), the same way
+Wave Trainer was minted. Nothing is signed in Wave desktop.
 
-## 1. Test it before minting
-dApps sidebar › **Run a dApp folder** › pick the `post` folder from this packet.
-Check: sign in (Wave creates or picks the account; the key never enters the dApp), Global loads, post a note,
-like (l), open a thread (Enter), Wavey (w). Nothing here is minted.
+## 1. Test it before minting (Wave desktop dev.60+)
+dApps sidebar › **Run a dApp folder** › pick the `post` folder. Check: the relays panel comes up
+(the Wave relay takes up to ~30 s over Tor), Global loads, post a note, like (l), open a thread (Enter),
+Wavey (w). Nothing here is minted.
 
-## 2. Start the listing
-dApps › Create a listing. **Info:** name `wave | post`, pitch, category Social, name on Theta `post`
-(if `post` is taken, use another label; the code follows the label you choose).
+## 2. Wave OS: publish once so it has the 0.4 rules
+waveos-app @770d55c raises the bundle signer to WDP 0.4 (16 code files, 160 KB, nostr permission).
+Publish Wave OS once so the live app has it.
 
-## 3. App step
-App link (https, required), e.g. `https://oswave.io`. Source link: `https://github.com/xBuildyTeam/wave-post`.
+## 3. Wave OS: create the name
+Bots › Admin › Names › Create names: `post` under dapps.theta (treasury-owned; the signer must be approved
+on its resolver, same as swap and trainer).
 
-## 4. Code on Theta (App step)
-**Pick the tested folder** › the `post` folder. Review the plan: 16 files to mint (or fewer on an update),
-bytes, fee and approvals. **Mint code**: one wallet approval per file, then one for the manifest
-(17 for the first mint). If anything stops, press Mint code again: cards already minted are kept.
-When it's done the step shows `On Theta: v3:N#…`.
+## 4. Wave OS: Sign official dApp › Bundle
+Bots › Admin › Sign dApp (or /admin/sign-dapp) › **Bundle** tab.
+1. Pick the `post` folder (drop the folder or pick its files, including wave.dapp.json).
+2. Checks must all be green. Dry run shows the cost per card and the total.
+3. Approve the batch, then mint: one card per file (17), each read back from Theta and checked.
+4. Manifest, then the listing, then point post.dapps.theta at the listing. Each step shows what it signs.
+If it stops, the run can be resumed from the banner: cards already minted are reused, never minted twice.
 
-## 5. Design, Listing, Checks, Publish
-Fill the rest, run Checks, then Publish: name, listing card, name record (3 approvals).
-
-## 6. Confirm
-dApps store › wave | post shows its level and **Runs on Theta (every file checked)**. Open it: Wave reads
-every card back from Theta and refuses to run if any file doesn't match its sha256.
+## 5. Confirm
+Wave desktop › dApps: wave | post shows **Runs on Theta (every file checked)**. Opening it reads every card
+back and refuses to run if any file doesn't match its sha256. Wave Web (/d/post) needs its 0.4 rules update
+before it can run it.
 
 ## Updates
-Rebuild the packet (`npm run dapp:packet` in ui/), test with Run a dApp folder, then on the App step
-**Mint an update from a folder**: unchanged files keep their cards, only changed sections are minted,
-plus a new manifest. Publish again to point the listing at it.
-
-## Files
-- `post/` the dApp folder (wave.dapp.json + 16 files) for Run a dApp folder and Mint code.
-- `PACKET.json` every file's sha256, size and tags, plus the manifest and listing tags.
+Rebuild (`npm run dapp:packet` in ui/), test with Run a dApp folder, then run the Bundle signer again:
+unchanged files match their existing cards by content and are reused, only changed sections are minted,
+plus a new manifest and listing.
