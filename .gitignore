@@ -6,3 +6,4 @@ src-tauri/gen/
 src-tauri/target/
 target/
 ui/dist-dapp/
+ui/dapp-packet/

@@ -29,6 +29,14 @@ Global is every public post the relays send, with spam filtered on your computer
 ## Likes and threads
 Click 👍 under a post (or select it and press l) to like it; click again to take the like back. Likes are public Nostr reactions, so other Nostr apps count them too, and counts can differ slightly between relays. Click 💬 (or press Enter) to open the thread: the posts above it, the post, then replies indented underneath. Reply to any post or reply with reply (or r). Press Esc or ← back to return.
 
+## Private chats
+
+Open chats in the sidebar (g c). Each person clicks publish chat key once; it then checks the relays and shows how many hold your key (including the wave relay). Then one of you clicks new chat and adds the others' npubs, one per field, up to 8 people including you (your own npub is filled in). To share your npub, use copy npub under signed in as. Your own messages show sending, sent, or not delivered yet (it retries on its own). You can resend invites or delete a chat from this computer in the chat's header. Only the people in a chat can read it: drop-offs go to every relay you use (Wave nodes and public relays) so they reach the other person whatever relays they can reach. Messages are sealed with post-quantum encryption (ML-KEM-1024 with P-384, like Wave Vault), signed, and chained, so everyone sees the same order and any change or gap shows. New messages appear on their own while the app is open; there's nothing to refresh. Chats live only on members' computers. Your key backup also restores your chat keys, but not old messages.
+
+## Wave nodes
+
+Chat messages travel as sealed drop-offs through Wave nodes: Tor onion relays. A node can't read a drop-off, can't see who sent it, and can't link chats or days together (mailbox addresses change daily). Undelivered drop-offs expire after 7 days; in a one-to-one chat the drop-off is deleted as soon as it's delivered. If someone was away longer, the others resend what they missed when they're back. Any Omarchy computer can be a node: run wave-relay-install from Wave for Omarchy and add its onion address under relays. The Wave relay is the first node.
+
 ## Where your posts go
 Settings › posts to picks, for each account: all relays, picked relays (switch each one on or off), or wave relay only. Wave relay only means people need the private route, and the Wave relay online, to see those posts.
 
@@ -60,7 +68,7 @@ Wave badges are proofs minted on Theta. A profile badge links your Nostr key to 
 On Omarchy, open Wave | Post from the app launcher or run wave-post in a terminal. In Wave desktop, open the dApps app, go to Official Wave apps and choose Wave | Post. It opens in its own window.
 
 ## Keyboard shortcuts
-j and k move, n writes a post, r replies, m mutes, / searches, g h goes home, g f following, g m mentions, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
+j and k move, n writes a post, r replies, m mutes, / searches, g h goes home, g f following, g m mentions, g c chats, g r feeds, g p profile, g n network, comma opens settings, w opens Wavey, and ? shows all shortcuts.
 
 ## Getting help from Wavey
 Click wavey · help in the sidebar or press w, then ask in your own words. Wavey answers from this guide and from its knowledge cards on Theta, and says where each answer came from. In Wave desktop Wavey writes the answer with your own AI, using the same sources. The topic buttons under the chat ask a topic for you.

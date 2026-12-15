@@ -226,3 +226,22 @@ kbd { font-family: inherit; color: var(--muted); }
 #list.switching::before { content: "loading…"; position: sticky; top: 0; display: block; z-index: 5; padding: 6px 12px; background: var(--bg, #111); color: var(--muted, #888); border-bottom: 1px solid var(--line, #333); }
 #list.switching > * { opacity: 0.4; }
 #list .more { display: block; margin: 12px auto; }
+.chat-top { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line, #232838); position: sticky; top: 0; background: var(--bg, #0b0d12); z-index: 2; }
+.chat-top .mut { font-size: 12px; }
+.chat-row { display: block; width: 100%; text-align: left; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line, #232838); background: none; color: inherit; cursor: pointer; font: inherit; }
+.chat-row:hover { background: var(--hover, rgba(255,255,255,0.04)); }
+.chat-row .mut { display: block; font-size: 12px; margin-top: 2px; }
+.chat-row.unread b { color: var(--accent, #34d399); }
+.chat-row .badge, .nav-item .badge { margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--accent, #34d399); color: var(--bg, #0b0d12); font-size: 11px; }
+.chat-msgs { padding: 10px 14px 80px; }
+.chat-msg { margin: 8px 0; max-width: 78%; }
+.chat-msg.mine { margin-left: auto; text-align: right; }
+.chat-msg .who { font-size: 11px; color: var(--muted, #8b92a6); }
+.chat-msg .txt { display: inline-block; text-align: left; padding: 6px 10px; border-radius: 8px; background: var(--card, #12151d); white-space: normal; word-break: break-word; }
+.chat-msg.mine .txt { background: var(--accent-dim, rgba(52,211,153,0.15)); }
+.chat-compose { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line, #232838); background: var(--bg, #0b0d12); }
+.chat-compose textarea { flex: 1; resize: none; }
+.chat-top .spacer { flex: 1; }
+.chat-help { padding: 6px 14px 10px; font-size: 12px; border-bottom: 1px solid var(--line, #232838); }
+.btn.tiny { padding: 1px 6px; font-size: 11px; }
+.status-msg { color: var(--accent, #34d399); margin-left: 12px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

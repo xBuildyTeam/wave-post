@@ -20,6 +20,8 @@ export interface FetchOptions {
   lingerMs?: number;
   signal?: AbortSignal;
   onEvent?: (event: NostrEvent) => void;
+  /** Ask only these relays. */
+  only?: readonly string[];
 }
 
 /** Thin wrapper around nostr-tools' SimplePool with per-relay status and publish results. */
@@ -100,7 +102,8 @@ export class RelayPool {
    */
   async fetch(filters: Filter[], opts: FetchOptions = {}): Promise<NostrEvent[]> {
     const skip = this.skipped();
-    const relays = this.relays.filter((r) => !skip.has(r));
+    const pick = opts.only ? new Set(opts.only.map(relayKey)) : null;
+    const relays = this.relays.filter((r) => (pick ? pick.has(relayKey(r)) : !skip.has(r)));
     if (relays.length === 0 || filters.length === 0) return [];
     const seen = new Map<string, NostrEvent>();
     const timeoutMs = opts.timeoutMs ?? 6000;
@@ -229,7 +232,10 @@ export class RelayPool {
     const pick = only ? new Set(only.map(relayKey)) : null;
     const urls = pick ? this.relays.filter((r) => pick.has(relayKey(r))) : this.relays;
     if (urls.length === 0) return [];
-    const promises = this.pool.publish(urls, event);
+    // Every relay gets a deadline (onion relays over Tor get longer), so a publish never hangs.
+    const promises = this.pool.publish(urls, event).map((p, i) =>
+      Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), isOnion(urls[i]) ? 30000 : 12000))]),
+    );
     const settled = await Promise.allSettled(promises);
     return settled.map((res, i) => ({
       url: urls[i],

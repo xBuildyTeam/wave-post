@@ -8,6 +8,7 @@ import { limitGraphemes } from "./lib/text";
 import { exportPostsAtom, buildOpml, parseOpml } from "./lib/rss";
 import type * as Main from "./main";
 import { app } from "./appctx";
+import { setOpenChat, sendChat, createChat, deleteChat, reinvite, publishAndCheckKey } from "./chats";
 
 export async function handleAction(action: string, el: HTMLElement): Promise<void> {
   // Shared app pieces come from main.ts through appctx (no import of main here, so no circular sections).
@@ -148,6 +149,111 @@ export async function handleAction(action: string, el: HTMLElement): Promise<voi
     case "refresh":
       if (!state.loading) void connectAndLoad();
       return;
+
+    case "open-chat":
+      setOpenChat(data.id ?? null);
+      render();
+      (app.scrollChatToEnd as () => void)();
+      (app.scheduleStatusWrite as () => void)();
+      return;
+
+    case "close-chat":
+      setOpenChat(null);
+      render();
+      return;
+
+    case "send-chat": {
+      const text = value("chat-text");
+      if (!text || !data.id) return;
+      const ta = document.getElementById("chat-text") as HTMLTextAreaElement | null;
+      if (ta) ta.value = "";
+      await sendChat(data.id, text);
+      render();
+      (app.scrollChatToEnd as () => void)();
+      return;
+    }
+
+    case "chat-add-person":
+      state.modalData = { ...state.modalData, count: String(Math.min(7, Number(state.modalData.count ?? 1) + 1)) };
+      render();
+      return;
+
+    case "publish-chat-key": {
+      if (state.modalData.keyBusy) return;
+      state.modalData = { ...state.modalData, keyBusy: "1" };
+      setStatus("publishing your chat key and checking the relays…");
+      render();
+      const r = await publishAndCheckKey();
+      state.modalData = { ...state.modalData, keyBusy: "" };
+      setStatus(r.error ? r.error : r.relays > 0 ? `chat key is on ${r.relays} of ${r.total} relays${r.node ? ", including the wave relay" : ""}` : "no relay has your chat key: check the network page (relays must be up)");
+      render();
+      return;
+    }
+
+    case "chat-delete": {
+      if (!data.id) return;
+      if (state.modalData.confirmDelete !== data.id) {
+        state.modalData = { ...state.modalData, confirmDelete: data.id };
+        render();
+        return;
+      }
+      state.modalData = {};
+      await deleteChat(data.id);
+      setStatus("chat deleted from this computer");
+      render();
+      return;
+    }
+
+    case "chat-reinvite": {
+      if (!data.id) return;
+      setStatus("resending invites…");
+      render();
+      setStatus(await reinvite(data.id));
+      render();
+      return;
+    }
+
+    case "copy-npub": {
+      const me = selfPubkey(state);
+      if (!me) return;
+      const text = npubOf(me);
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch { ok = false; }
+        ta.remove();
+      }
+      setStatus(ok ? "your npub is copied. paste it to the person you want to chat with." : `your npub: ${text}`);
+      render();
+      return;
+    }
+
+    case "create-chat": {
+      if (state.modalData.creating) return;
+      const members = Array.from({ length: 7 }, (_, i) => value(`chat-m${i + 1}`)).filter(Boolean);
+      state.modalData = { ...state.modalData, creating: "1" };
+      render();
+      const r = await createChat(value("chat-name"), members);
+      state.modalData = { ...state.modalData, creating: "" };
+      if (r.error) {
+        render();
+        return modalError(r.error);
+      }
+      state.modal = null;
+      state.modalData = {};
+      state.view = "chats";
+      setOpenChat(r.id ?? null);
+      render();
+      return;
+    }
 
     case "global-scope":
       state.settings.globalScope = data.scope === "wave" ? "wave" : "all";

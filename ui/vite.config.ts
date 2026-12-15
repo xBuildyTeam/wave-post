@@ -14,9 +14,11 @@ const SECTIONS: Array<[string, RegExp]> = [
   ["views", /src\/ui\/views\.ts/],
   ["modals", /src\/ui\/modals\.ts/],
   ["actions", /src\/actions\.ts/],
+  ["engage", /src\/engage\.ts/],
+  ["keys", /src\/(keyboard\.ts|ui\/chats\.ts)/],
   ["render", /src\/ui\/render\.ts/],
   // layers, so sections only depend downward: base <- lib <- core <- screens/app
-  ["base", /src\/(config\.ts|lib\/(text|keys|relayLabel|theme)\.ts|dapp\/shims\/)/],
+  ["base", /src\/(appctx\.ts|config\.ts|lib\/(text|keys|relayLabel|theme)\.ts|dapp\/shims\/)/],
   ["lib", /src\/lib\//],
   ["core", /src\/(state\.ts|dapp\/)/],
 ];
@@ -53,6 +55,7 @@ export default defineConfig(({ mode }) => {
         { find: /^nostr-tools\/nip49$/, replacement: r("src/dapp/shims/nip49.ts") },
         { find: /^nostr-tools\/nip13$/, replacement: r("src/dapp/shims/nip13.ts") },
         { find: /^\.\/lib\/relays$/, replacement: r("src/dapp/relays.ts") },
+        { find: /^\.\.?\/chats$/, replacement: r("src/dapp/shims/chats.ts") },
         { find: /^\.\/lib\/pow$/, replacement: r("src/dapp/shims/pow.ts") },
         { find: /^\.\/pow$/, replacement: r("src/dapp/shims/pow.ts") },
         { find: /^\.\/host\/(web|tauri)$/, replacement: r("src/dapp/shims/hosts.ts") },

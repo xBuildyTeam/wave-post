@@ -7,6 +7,11 @@ import { createWebHost } from "./host/web";
 import { createWdpHost } from "./dapp/host";
 import { handleAction } from "./actions";
 import { app } from "./appctx";
+import { loadEngagement, openThread, toggleLike, verifyBadges, threadReturn, rootOf } from "./engage";
+export { openThread, toggleLike, threadReturn, askWavey, scrollWavey, ensureWaveyCards };
+import { onKeyDown, askWavey, scrollWavey, ensureWaveyCards } from "./keyboard";
+import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
+import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
 import {
@@ -16,14 +21,11 @@ import {
   visiblePosts,
   selfPubkey,
   setFeed,
-  markRead,
   authorName,
   type State,
-  myLikeOf,
   postRelays,
   cacheSnapshot,
-  threadOf,
-} from "./state";
+  } from "./state";
 import { RelayPool } from "./lib/relays";
 import { followListOf, muteListOf } from "./lib/events";
 import type { Identity } from "./lib/keys";
@@ -32,16 +34,16 @@ import { relayKey } from "./lib/relayLabel";
 import { BadgeVerifier } from "./lib/badge";
 import { identityFromSecretKey, importSecretKey, npubOf } from "./lib/keys";
 import { stamp } from "./lib/pow";
-import { replyTags, badgeRefOf } from "./lib/events";
+import { replyTags } from "./lib/events";
 import { countGraphemes, limitGraphemes, escapeHtml } from "./lib/text";
 import { parseFeed } from "./lib/rss";
 import { applyTheme } from "./lib/theme";
-import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter } from "./ui/render";
+import { renderRail, renderHead, renderPost, renderRssList, renderRight, renderFooter, emptyText, composerHtml } from "./ui/render";
 import { renderSettings, renderNetwork } from "./ui/views";
 import { renderModal } from "./ui/modals";
 import { renderThread, renderAbout } from "./ui/render";
-import { bundledWaveyCards } from "./ui/wavey";
-import { renderWavey, answerFromSources, contextFor, loadWaveyCards, allSources } from "./ui/wavey";
+
+import { renderWavey } from "./ui/wavey";
 import { finalizeEvent } from "nostr-tools/pure";
 import { decode } from "nostr-tools/nip19";
 
@@ -49,9 +51,11 @@ const APP_KEY = "settings";
 export const SECRET_NSEC = "nsec";
 export const SECRET_NCRYPTSEC = "ncryptsec";
 
+/** The minted dApp build (vite --mode dapp): Omarchy-only parts (status file, agent drafts, RSS, local keys) drop out. */
+const DAPP = import.meta.env.MODE === "dapp";
 export let state: State;
 export let pool: RelayPool;
-let badges: BadgeVerifier;
+export let badges: BadgeVerifier;
 let composer = "";
 let busy = false;
 let root: HTMLElement;
@@ -150,6 +154,14 @@ export function render(): void {
   else if (view === "settings") body = renderSettings(state);
   else if (view === "network") body = renderNetwork(state);
   else if (view === "wavey") body = renderWavey(state);
+  else if (view === "chats") {
+    // The key can arrive after chats first loaded (unlock, slow keychain): load them again then.
+    if (!DAPP && CHATS_AVAILABLE && needsReload() && !chatReloading) {
+      chatReloading = true;
+      void loadChats().then(() => { chatReloading = false; render(); });
+    }
+    body = renderChats(state);
+  }
   else if (view === "thread") body = renderThread(state);
   else if (view === "about") body = renderAbout();
   else {
@@ -158,13 +170,13 @@ export function render(): void {
     body = posts.length
       ? shown.map((p) => renderPost(state, p, p.id === state.selected)).join("") +
         (posts.length > shown.length ? `<button class="btn ghost more" data-action="more">show more (${posts.length - shown.length})</button>` : "")
-      : `<div class="empty">${emptyText(view)}</div>`;
+      : `<div class="empty">${emptyText(state, view)}</div>`;
   }
   const canCompose = listViews && !!selfPubkey(state);
   const parts: Record<string, string> = {
     ".rail": renderRail(state),
     ".main-head": renderHead(state),
-    "#compose-slot": canCompose ? composerHtml() : "",
+    "#compose-slot": canCompose ? composerHtml(state, composer, busy) : "",
     "#list": body,
     ".right": renderRight(state),
     ".foot": renderFooter(state),
@@ -205,7 +217,10 @@ export function render(): void {
     if (list) list.scrollTop = viewMemory.get(view)?.top ?? 0;
     kept.scroll.delete("#list");
   }
+  const listChanged = parts["#list"] !== lastParts["#list"];
   lastParts = { ...parts, view };
+  // An open chat follows new messages as they arrive (unless you've scrolled up to read).
+  if (view === "chats" && openChat && listChanged) requestAnimationFrame(() => scrollChatToEnd(false));
   const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
   if (ta && ta.value !== composer) ta.value = composer;
   if (ta && kept.focusId === "composer-text" && document.activeElement !== ta) {
@@ -269,39 +284,7 @@ function restoreFields(kept: KeptFields, changed: string[] = []): void {
   }
 }
 
-function emptyText(view: State["view"]): string {
-  if (state.loading) return "loading…";
-  if (view === "following") return "no posts yet. follow people from a profile, or open global.";
-  if (view === "foryou") return "nothing ranked yet. like a few posts in global or following (👍 or l) and for you learns what you like.";
-  if (view === "mentions") return "no mentions yet.";
-  if (view === "global" && state.settings.globalScope === "wave") return "no posts made with wave | post yet. switch to all nostr to see everything.";
-  if (view === "global") return "nothing yet. global only shows what the relays return.";
-  if (view === "profile") return "no posts here yet.";
-  return "no posts yet. this is a web of trust: follow a few people and their posts appear here.<br />press <b>n</b> to write the first one.";
-}
 
-function composerHtml(): string {
-  const count = countGraphemes(composer);
-  const over = count > 280;
-  const relays = state.settings.relays.length;
-  return `
-    <div class="compose">
-      <textarea id="composer-text" placeholder="what's happening? plain text, 280 characters, no servers." maxlength="2000"></textarea>
-      <div class="row">
-        <div class="left">
-          <span class="counter${over ? " over" : ""}" id="counter">${count}/280</span>
-          ${state.settings.accounts.length > 1 && state.identity ? `<span>as ${escapeHtml(authorName(state, state.identity.pubkey))}</span>` : ""}
-          <span>to ${relays} ${relays === 1 ? "relay" : "relays"}</span>
-          <span class="mut">pow ${state.settings.minDifficulty}</span>
-          ${busy ? '<span class="stamp">stamping…</span>' : ""}
-        </div>
-        <div class="left">
-          <span class="mut">enter to post</span>
-          <button class="btn" data-action="post" ${busy || over || count === 0 ? "disabled" : ""}>post</button>
-        </div>
-      </div>
-    </div>`;
-}
 
 export function setStatus(text: string): void {
   state.status = text;
@@ -313,6 +296,7 @@ export function setStatus(text: string): void {
 export const acctSecret = (pubkey: string) => `acct-${pubkey.slice(0, 32)}`;
 
 export async function rememberAccount(nsec: string, pubkey: string, name: string): Promise<void> {
+  if (DAPP) return;
   await state.host.secrets.set(acctSecret(pubkey), nsec);
   const list = state.settings.accounts.filter((a) => a.pubkey !== pubkey);
   const old = state.settings.accounts.find((a) => a.pubkey === pubkey);
@@ -361,7 +345,7 @@ export function activateAccount(identity: Identity): void {
 /* ---------- first run ---------- */
 
 async function loadIdentity(): Promise<void> {
-  if (state.host.accounts) return syncHostAccounts(true);
+  if (DAPP || state.host.accounts) return syncHostAccounts(true);
   const ncrypt = await state.host.secrets.get(SECRET_NCRYPTSEC);
   if (ncrypt) {
     state.locked = true;
@@ -397,6 +381,8 @@ function relayStatusRefresh(): void {
 }
 
 export async function connectAndLoad(): Promise<void> {
+  // Chats load from this computer even while the route is off (they just can't send or receive yet).
+  if (!DAPP && CHATS_AVAILABLE && (chatOwner() !== (selfPubkey(state) ?? "") || needsReload())) await loadChats();
   const mode = state.network.mode;
   if (mode === "private" && !state.network.privateReady) {
     // Never keep or open relay connections while the private route is down.
@@ -430,14 +416,15 @@ export async function connectAndLoad(): Promise<void> {
   const mine = [...new Set([me, ...state.settings.accounts.map((a) => a.pubkey)].filter(Boolean))] as string[];
   if (mine.length) filters.push({ kinds: [NOSTR_KINDS.profile], authors: mine, limit: mine.length * 2 });
   if (WAVE_NEWS_PUBKEY) filters.push({ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.profile], authors: [WAVE_NEWS_PUBKEY], limit: 50 });
+  filters.push(...(chatFilters(Math.floor(Date.now() / 1000) - 7 * 86400) as Filter[]));
   const events = await pool.fetch(filters, {
     timeoutMs: 7000,
     onEvent: (ev) => {
-      if (ingestEvent(state, ev)) scheduleRepaint();
+      if (take(ev)) scheduleRepaint();
     },
   });
   window.clearInterval(statusTicker);
-  for (const ev of events) ingestEvent(state, ev);
+  for (const ev of events) take(ev);
   recompute(state);
   bumpData();
   scheduleCacheSave();
@@ -447,6 +434,20 @@ export async function connectAndLoad(): Promise<void> {
   void verifyBadges();
   void loadEngagement();
   startLive();
+  if (!DAPP && CHATS_AVAILABLE) {
+    void publishChatKey().catch(() => undefined);
+    void afterLoad().catch(() => undefined);
+    startChatPoll();
+  }
+}
+
+/** Every event from a relay goes through here: chat drop-offs to the chat ledger, the rest to the feed. */
+function take(ev: NostrEvent): boolean {
+  if (ev && ev.kind === DROP_KIND) {
+    void handleDrop(ev).then((fresh) => { if (fresh) { scheduleStatusWrite(); scheduleRepaint(); } });
+    return false;
+  }
+  return ingestEvent(state, ev);
 }
 
 /** New posts, likes and profile changes stream in while the app is open. */
@@ -457,9 +458,10 @@ function startLive(): void {
     { kinds: [NOSTR_KINDS.post, NOSTR_KINDS.reaction, NOSTR_KINDS.profile], since },
   ];
   if (me) filters.push({ kinds: [NOSTR_KINDS.follows, NOSTR_KINDS.mute], authors: [me], since });
+  filters.push(...(chatFilters(since) as Filter[]));
   let pendingRecompute: number | null = null;
   pool.live(filters, (ev) => {
-    if (!ingestEvent(state, ev)) return;
+    if (!take(ev)) return;
     if (pendingRecompute === null) {
       pendingRecompute = window.setTimeout(() => {
         pendingRecompute = null;
@@ -479,6 +481,15 @@ function releasePointer(): void {
     renderPending = false;
     render();
   }
+}
+
+/** Keeps an open chat scrolled to the newest message when you're already near the bottom. */
+let chatStick = true;
+let chatReloading = false;
+function scrollChatToEnd(force = true): void {
+  const list = root?.querySelector("#list");
+  if (!list) return;
+  if (force || chatStick) list.scrollTop = list.scrollHeight;
 }
 
 /* ---------- local cache: the last feed shows instantly on the next start ---------- */
@@ -507,7 +518,7 @@ async function restoreCache(): Promise<void> {
 }
 
 let cacheTimer: number | null = null;
-function scheduleCacheSave(): void {
+export function scheduleCacheSave(): void {
   if (cacheTimer !== null) return;
   cacheTimer = window.setTimeout(() => {
     cacheTimer = null;
@@ -528,6 +539,7 @@ const DRAFTS_KEY = "cache-agent-drafts";
 type AgentDraft = State["agentDrafts"][number];
 
 async function checkAgentDrafts(): Promise<void> {
+  if (DAPP) return;
   const list = await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null);
   const clean = (Array.isArray(list) ? list : []).filter((d) => d && typeof d.id === "string" && typeof d.text === "string").slice(0, 20);
   const before = state.agentDrafts.map((d) => d.id).join();
@@ -537,6 +549,7 @@ async function checkAgentDrafts(): Promise<void> {
 }
 
 export async function dropAgentDraft(id: string): Promise<void> {
+  if (DAPP) return;
   const list = (await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null)) ?? [];
   const rest = (Array.isArray(list) ? list : []).filter((d) => d.id !== id);
   await state.host.store.set(DRAFTS_KEY, rest.length ? rest : null).catch(() => undefined);
@@ -546,6 +559,7 @@ export async function dropAgentDraft(id: string): Promise<void> {
 
 let statusTimer: number | null = null;
 function scheduleStatusWrite(): void {
+  if (DAPP) return;
   if (statusTimer !== null) return;
   statusTimer = window.setTimeout(() => {
     statusTimer = null;
@@ -555,6 +569,7 @@ function scheduleStatusWrite(): void {
     const following = posts.filter((p) => state.follows.has(p.pubkey) && !state.read.has(p.id)).sort((a, b) => b.created_at - a.created_at);
     const status = {
       unread_mentions: mentions,
+      unread_chats: unreadTotal(selfPubkey(state)),
       new_following: following.length,
       latest: following.slice(0, 5).map((p) => ({ author: authorName(state, p.pubkey), text: p.content.slice(0, 140), at: p.created_at })),
       drafts: state.agentDrafts.length,
@@ -565,104 +580,8 @@ function scheduleStatusWrite(): void {
   }, 4000);
 }
 
-/* ---------- likes, threads ---------- */
-
-/** Likes and replies for the posts we have, plus my own likes (For You's signals). */
-async function loadEngagement(): Promise<void> {
-  const ids = [...state.posts.values()].sort((a, b) => b.created_at - a.created_at).slice(0, 600).map((p) => p.id);
-  const filters: Filter[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    filters.push({ kinds: [NOSTR_KINDS.reaction], "#e": ids.slice(i, i + 150), limit: 2000 });
-    filters.push({ kinds: [NOSTR_KINDS.post], "#e": ids.slice(i, i + 150), limit: 1000 });
-  }
-  const me = selfPubkey(state);
-  if (me) filters.push({ kinds: [NOSTR_KINDS.reaction, NOSTR_KINDS.delete], authors: [me], limit: 500 });
-  if (!filters.length) return;
-  const events = await pool.fetch(filters, { timeoutMs: 8000, onEvent: (ev) => { if (ingestEvent(state, ev)) scheduleRepaint(); } }).catch(() => []);
-  for (const ev of events) ingestEvent(state, ev);
-  scheduleCacheSave();
-  // Posts I liked that aren't loaded yet, so For You can learn from them.
-  const missing = [...state.reactions.values()].filter((r) => r.pubkey === me && !state.posts.has(r.post)).map((r) => r.post).slice(0, 200);
-  if (missing.length) {
-    const more = await pool.fetch([{ ids: missing }], { timeoutMs: 6000 }).catch(() => []);
-    for (const ev of more) ingestEvent(state, ev);
-  }
-  recompute(state);
-  bumpData();
-  render();
-}
-
-function rootOf(ev: NostrEvent): string | undefined {
-  const root = ev.tags.find((t) => t[0] === "e" && t[3] === "root");
-  return root?.[1] ?? (ev.tags.find((t) => t[0] === "e")?.[1] || undefined);
-}
-
-export let threadReturn: State["view"] = "foryou";
-export async function openThread(id: string): Promise<void> {
-  if (state.view !== "thread") threadReturn = state.view;
-  state.view = "thread";
-  state.thread = id;
-  state.selected = id;
-  markRead(state, id);
-  render();
-  const focus = state.posts.get(id);
-  const ids = new Set<string>([id]);
-  const root = focus ? rootOf(focus) : undefined;
-  if (root) ids.add(root);
-  if (focus?.replyTo) ids.add(focus.replyTo);
-  const filters: Filter[] = [
-    { ids: [...ids] },
-    { kinds: [NOSTR_KINDS.post], "#e": [...ids], limit: 500 },
-    { kinds: [NOSTR_KINDS.reaction], "#e": [...ids], limit: 1000 },
-  ];
-  const events = await pool.fetch(filters, { timeoutMs: 7000, onEvent: (ev) => { if (ingestEvent(state, ev)) scheduleRepaint(); } }).catch(() => []);
-  for (const ev of events) ingestEvent(state, ev);
-  // Walk up any ancestors still missing (a few hops).
-  for (let hop = 0; hop < 4; hop++) {
-    const t = threadOf(state, id);
-    const top = t.ancestors[0] ?? t.focus;
-    const up = top?.replyTo;
-    if (!up || state.posts.has(up)) break;
-    const got = await pool.fetch([{ ids: [up] }], { timeoutMs: 5000 }).catch(() => []);
-    for (const ev of got) ingestEvent(state, ev);
-    if (!got.length) break;
-  }
-  // Replies to replies.
-  const replyIds = threadOf(state, id).replies.map((r) => r.post.id).slice(0, 150);
-  if (replyIds.length) {
-    const deeper = await pool.fetch([{ kinds: [NOSTR_KINDS.post, NOSTR_KINDS.reaction], "#e": replyIds, limit: 1000 }], { timeoutMs: 6000 }).catch(() => []);
-    for (const ev of deeper) ingestEvent(state, ev);
-  }
-  recompute(state);
-  bumpData();
-  render();
-}
-
-export async function toggleLike(id: string): Promise<void> {
-  const me = state.identity;
-  if (!me) {
-    state.modal = "key-new";
-    state.modalData = {};
-    render();
-    return;
-  }
-  const post = state.posts.get(id);
-  if (!post) return;
-  const existing = myLikeOf(state, id);
-  const ev = await signTemplate(
-    existing
-      ? { kind: NOSTR_KINDS.delete, created_at: Math.floor(Date.now() / 1000), tags: [["e", existing], ["k", "7"]], content: "" }
-      : { kind: NOSTR_KINDS.reaction, created_at: Math.floor(Date.now() / 1000), tags: [["e", post.id], ["p", post.pubkey], ["k", "1"]], content: "+" },
-  ) as NostrEvent;
-  ingestEvent(state, ev);
-  render();
-  const ok = await publish(ev);
-  if (ok === 0) setStatus(existing ? "unlike didn't reach a relay" : "like didn't reach a relay");
-  render();
-}
-
 let repaintTimer: number | null = null;
-function scheduleRepaint(): void {
+export function scheduleRepaint(): void {
   if (repaintTimer !== null) return;
   repaintTimer = window.setTimeout(() => {
     repaintTimer = null;
@@ -673,43 +592,6 @@ function scheduleRepaint(): void {
   }, 120);
 }
 
-/** Verify every pin announcement and profile badge we have seen (cached forever per ref). */
-async function verifyBadges(): Promise<void> {
-  const jobs: Promise<void>[] = [];
-  for (const [eventId, list] of state.pins) {
-    const post = state.posts.get(eventId);
-    if (!post) continue;
-    for (const pin of list) {
-      jobs.push(
-        badges.pin(pin.ref, post).then((ok) => {
-          if (ok) {
-            post.badge = ok;
-          }
-        }),
-      );
-    }
-  }
-  const me = selfPubkey(state);
-  if (me) {
-    const ref = badgeRefOf(state.profileEvents.get(me));
-    if (ref) {
-      jobs.push(
-        badges.badge(ref, me).then((ok) => {
-          const profile = state.profiles.get(me);
-          if (ok && profile) profile.waveBadge = ref;
-        }),
-      );
-    }
-  }
-  if (jobs.length === 0) return;
-  await Promise.allSettled(jobs);
-  render();
-}
-
-/* ---------- publishing ---------- */
-
-/** Signs as the current account. Hosts that keep the keys (the Wave dApp) sign for us; otherwise the
- *  key in memory signs, with proof of work when asked. */
 export async function signTemplate(template: { kind: number; content: string; tags: string[][]; created_at: number }, pow = 0): Promise<NostrEvent> {
   const me = state.identity;
   if (!me) throw new Error("sign in first");
@@ -726,7 +608,7 @@ export async function signTemplate(template: { kind: number; content: string; ta
   return finalizeEvent(template, me.secretKey) as NostrEvent;
 }
 
-async function publish(event: NostrEvent): Promise<number> {
+export async function publish(event: NostrEvent): Promise<number> {
   const results = await pool.publish(event, postRelays(state, event.pubkey, WAVE_RELAY));
   const ok = results.filter((r) => r.ok).length;
   relayStatusRefresh();
@@ -794,7 +676,7 @@ export function growList(): void {
 
 /** Dialogs that only close through their own buttons: setup steps, keys, and anything with typed text. */
 const STICKY_MODALS = new Set(["consent", "key-new", "import", "backup", "unlock", "mint-pin", "mint-badge-confirm"]);
-function modalIsSticky(): boolean {
+export function modalIsSticky(): boolean {
   if (!state.modal) return false;
   if (STICKY_MODALS.has(state.modal)) return true;
   // Any dialog someone has typed into stays open on a stray click or Escape.
@@ -857,6 +739,7 @@ export function resolvePubkey(input: string): string | null {
 let rssTimer: number | null = null;
 
 export async function refreshFeeds(): Promise<void> {
+  if (DAPP) return;
   const feeds = [...state.feeds.values()];
   if (feeds.length === 0) return;
   await Promise.allSettled(
@@ -882,68 +765,6 @@ export async function refreshFeeds(): Promise<void> {
 
 /* ---------- wavey ---------- */
 
-export async function askWavey(question?: string): Promise<void> {
-  const input = document.getElementById("wavey-q") as HTMLInputElement | null;
-  const q = (question ?? input?.value ?? "").trim();
-  if (!q || state.waveyBusy) return;
-  if (input) input.value = "";
-  state.waveyChat.push({ role: "user", content: q });
-  const wavey = state.host.wavey;
-  if (!wavey) {
-    state.waveyChat.push({ role: "assistant", ...answerFromSources(q, allSources(state)) });
-    render();
-    scrollWavey();
-    return;
-  }
-  state.waveyBusy = true;
-  render();
-  scrollWavey();
-  try {
-    const r = await wavey.ask(
-      state.waveyChat.slice(-12).map((m) => ({ role: m.role, content: m.content })),
-      contextFor(q, allSources(state)),
-    );
-    const text = r.text?.trim();
-    // No AI set up in Wave desktop: answer from the sources instead of failing.
-    state.waveyChat.push(text ? { role: "assistant", content: text } : { role: "assistant", ...answerFromSources(q, allSources(state)) });
-  } catch {
-    state.waveyChat.push({ role: "assistant", ...answerFromSources(q, allSources(state)) });
-  } finally {
-    state.waveyBusy = false;
-    render();
-    scrollWavey();
-  }
-}
-
-export function scrollWavey(): void {
-  const el = document.querySelector(".wv-chat");
-  if (el) el.scrollTop = el.scrollHeight;
-  (document.getElementById("wavey-q") as HTMLInputElement | null)?.focus();
-}
-
-let waveyLoading = false;
-let waveyFresh = false;
-export async function ensureWaveyCards(): Promise<void> {
-  if (waveyLoading || waveyFresh) return;
-  // Built-in copy first (checked against Theta at build time), so Wavey works instantly and offline.
-  if (!state.waveyCards) state.waveyCards = bundledWaveyCards();
-  waveyLoading = true;
-  try {
-    const cards = await loadWaveyCards((ref) => state.host.chain.readCard(ref), state.host.store);
-    if (cards.length) state.waveyCards = cards;
-    waveyFresh = true;
-    state.waveyCardsNote = "";
-  } catch {
-    state.waveyCardsNote = "using wavey's built-in cards; newer ones load when theta is reachable";
-  } finally {
-    waveyLoading = false;
-    if (state.view === "wavey") render();
-  }
-}
-
-/* ---------- relay watchdog ----------
-   Tor/arti can take a minute to bootstrap on first run, and relays drop. Every 15 s: refresh the
-   route status, and if the route is usable but no relay is connected, connect and load again. */
 let watchdogTimer: number | null = null;
 let watchdogBusy = false;
 let lastRouteTry = 0;
@@ -990,175 +811,13 @@ function startFeedTimer(): void {
 
 /* ---------- input ---------- */
 
-function moveSelection(delta: number): void {
-  const posts = visiblePosts(state);
-  if (posts.length === 0) return;
-  const index = posts.findIndex((p) => p.id === state.selected);
-  const next = Math.min(posts.length - 1, Math.max(0, (index === -1 ? 0 : index + delta)));
-  const post = posts[next];
-  if (!post) return;
-  state.selected = post.id;
-  markRead(state, post.id);
-  render();
-  const el = document.querySelector(`[data-id="${post.id}"]`);
-  if (el instanceof HTMLElement) el.scrollIntoView({ block: "nearest" });
-}
-
-let gPressed = false;
-
-function onKeyDown(ev: KeyboardEvent): void {
-  const target = ev.target as HTMLElement | null;
-  const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
-
-  if (ev.key === "Escape") {
-    if (state.modal && modalIsSticky()) return;
-    if (state.modal) {
-      state.modal = null;
-      state.modalData = {};
-    } else if (state.search) {
-      state.search = "";
-    } else if (state.view === "thread" && !typing) {
-      state.view = threadReturn;
-      state.thread = null;
-    } else if (typing) {
-      (target as HTMLElement).blur();
-    }
-    render();
-    return;
-  }
-
-  if (typing) {
-    if (target?.id === "composer-text") {
-      if (ev.key === "Enter" && !ev.shiftKey) {
-        ev.preventDefault();
-        void post(composer);
-      }
-    }
-    if (target?.id === "wavey-q" && ev.key === "Enter") {
-      ev.preventDefault();
-      void askWavey();
-    }
-    if (target?.id === "reply-text" && ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-      ev.preventDefault();
-      const button = document.querySelector('[data-action="send-reply"]');
-      if (button instanceof HTMLElement) void handleAction("send-reply", button);
-    }
-    return;
-  }
-
-  if (ev.key === "g") {
-    gPressed = true;
-    window.setTimeout(() => (gPressed = false), 900);
-    return;
-  }
-
-  if (gPressed) {
-    gPressed = false;
-    const map: Record<string, State["view"]> = { g: "global", e: "global", h: "foryou", f: "following", m: "mentions", r: "feeds", p: "profile", n: "network" };
-    const view = map[ev.key];
-    if (view) {
-      state.view = view;
-      render();
-      if (view === "feeds") void refreshFeeds();
-      return;
-    }
-  }
-
-  switch (ev.key) {
-    case "w":
-      state.view = "wavey";
-      state.modal = null;
-      render();
-      void ensureWaveyCards();
-      scrollWavey();
-      return;
-    case "j":
-      ev.preventDefault();
-      moveSelection(1);
-      return;
-    case "k":
-      ev.preventDefault();
-      moveSelection(-1);
-      return;
-    case "n": {
-      ev.preventDefault();
-      const ta = document.getElementById("composer-text") as HTMLTextAreaElement | null;
-      if (ta) ta.focus();
-      else {
-        state.view = "foryou";
-        render();
-      }
-      return;
-    }
-    case "r": {
-      if (!state.selected) return;
-      state.modal = "reply";
-      state.modalData = { id: state.selected };
-      render();
-      return;
-    }
-    case "l":
-      if (state.selected) void toggleLike(state.selected);
-      return;
-    case "Enter":
-      if (state.selected) void openThread(state.selected);
-      return;
-    case "m": {
-      const post = state.selected ? state.posts.get(state.selected) : null;
-      if (post) void muteAuthor(post.pubkey);
-      return;
-    }
-    case ".":
-      if (!state.loading) void connectAndLoad();
-      return;
-    case "/": {
-      state.search = "";
-      state.modal = "search";
-      render();
-      return;
-    }
-    case "a":
-      state.modal = "relay-add";
-      state.modalData = {};
-      render();
-      return;
-    case "?":
-      state.modal = "help";
-      render();
-      return;
-    case ",":
-      state.view = "settings";
-      render();
-      return;
-    default:
-      return;
-  }
-}
-
-async function muteAuthor(pubkey: string): Promise<void> {
-  state.settings.muted = [...new Set([...state.settings.muted, pubkey])];
-  state.muted.add(pubkey);
-  saveSettings();
-  const me = state.identity;
-  if (me) {
-    const tags = [...state.muted].map((p) => ["p", p]);
-    const template = { kind: NOSTR_KINDS.mute, created_at: Math.floor(Date.now() / 1000), tags, content: "" };
-    const ev = await signTemplate(template);
-    ingestEvent(state, ev);
-    await publish(ev);
-  }
-  setStatus("muted");
-  render();
-}
-
-
-/** Shares what actions.ts needs (see appctx.ts). state, pool and threadReturn change, so they're getters. */
 function registerApp(): void {
-  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList });
+  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList, scrollChatToEnd, scheduleStatusWrite, scheduleCacheSave, scheduleRepaint, publish, modalIsSticky });
   Object.defineProperties(app, {
     state: { get: () => state },
     pool: { get: () => pool },
     threadReturn: { get: () => threadReturn },
+    badges: { get: () => badges },
   });
 }
 
@@ -1169,6 +828,16 @@ async function boot(): Promise<void> {
   const settings = await loadSettings(host);
   state = createState(host, settings);
   registerApp();
+  if (!DAPP) initChats({
+    state: () => state,
+    pool: () => pool,
+    secret: () => (state.identity?.secretKey?.length === 32 ? state.identity.secretKey : null),
+    sign: (t) => signTemplate(t),
+    repaint: () => { scheduleStatusWrite(); scheduleRepaint(); },
+    status: (t) => { setStatus(t); render(); },
+    relive: () => startLive(),
+    resolve: (x) => resolvePubkey(x),
+  });
   pool = new RelayPool(settings.relays);
   // In the dApp, events come pre-checked by Wave and the app has no verifier of its own, so it doesn't
   // vouch for badges (an embedded event inside a card isn't something Wave checked).
@@ -1216,6 +885,14 @@ async function boot(): Promise<void> {
     }, 0);
   });
   window.addEventListener("blur", releasePointer);
+  if (!DAPP) root.addEventListener(
+    "scroll",
+    (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el.id === "list" && state.view === "chats") chatStick = el.scrollTop + el.clientHeight > el.scrollHeight - 120;
+    },
+    true,
+  );
   root.addEventListener(
     "scroll",
     (ev) => {

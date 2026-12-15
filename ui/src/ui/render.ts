@@ -1,10 +1,11 @@
 // HTML rendering. Everything is escaped; posts render as plain text with clickable links
 // that go through host.openExternal (SPEC 3). No remote images or previews anywhere.
+import { CHATS_AVAILABLE, unreadTotal } from "../chats";
 import { WAVE_NEWS_PUBKEY } from "../config";
 import type { Post, State } from "../state";
 import { authorName, isFollowing, selfPubkey, myLikeOf, threadOf } from "../state";
 import { relayLabel } from "../lib/relayLabel";
-import { escapeHtml, findLinks, relativeTime } from "../lib/text";
+import { escapeHtml, findLinks, relativeTime, countGraphemes } from "../lib/text";
 import { npubOf } from "../lib/keys";
 
 /** Escape the text, then turn http(s) links into anchors that ask the host to open them. */
@@ -27,6 +28,7 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
   { view: "foryou", label: "for you", keys: "g h" },
   { view: "following", label: "following", keys: "g f" },
   { view: "mentions", label: "mentions", keys: "g m" },
+  { view: "chats", label: "chats", keys: "g c" },
   { view: "feeds", label: "feeds (rss)", keys: "g r" },
   { view: "profile", label: "profile", keys: "g p" },
   { view: "network", label: "network", keys: "g n" },
@@ -37,9 +39,11 @@ const NAV: Array<{ view: State["view"]; label: string; keys: string }> = [
 
 export function renderRail(state: State): string {
   const me = selfPubkey(state);
-  const items = NAV.map((item) => {
+  const chatsUnread = unreadTotal(me);
+  const items = NAV.filter((item) => item.view !== "chats" || CHATS_AVAILABLE).map((item) => {
     const on = state.view === item.view ? " on" : "";
-    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
+    const badge = item.view === "chats" && chatsUnread ? `<span class="badge">${chatsUnread}</span>` : "";
+    return `<button class="nav-item${on}" data-action="view" data-view="${item.view}">${item.label}${badge}${item.keys ? ` <kbd>${item.keys}</kbd>` : ""}</button>`;
   }).join("");
   const name = me
     ? state.profiles.get(me)?.name || (state.settings.pubkey === me ? state.settings.profile?.name : "") || state.settings.accounts.find((a) => a.pubkey === me)?.name || authorName(state, me)
@@ -55,7 +59,7 @@ export function renderRail(state: State): string {
     <div class="me">
       signed in as<br />
       <span class="name">${escapeHtml(name)}</span><br />
-      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))}<br />` : `<button class="btn signin" data-action="modal" data-modal="key-new">sign in or create a key</button><br />`}
+      ${npub ? `${escapeHtml(npub.slice(0, 10))}…${escapeHtml(npub.slice(-6))} <button class="btn tiny ghost" data-action="copy-npub" title="copy your npub to share it">copy npub</button><br />` : `<button class="btn signin" data-action="modal" data-modal="key-new">sign in or create a key</button><br />`}
       ${route}
     </div>`;
 }
@@ -73,6 +77,7 @@ export function renderHead(state: State): string {
     settings: "settings",
     wavey: "wavey",
     about: "about wave",
+    chats: "private chats",
   };
   const parts: string[] = [];
   if (state.view === "foryou") {
@@ -238,6 +243,7 @@ export function renderFooter(state: State): string {
     <span><b>/</b> search</span>
     <span><b>m</b> mute</span>
     <span><b>?</b> help</span>
+    ${state.status ? `<span class="status-msg">${escapeHtml(state.status)}</span>` : ""}
     <span class="spacer"></span>
     <span>key ${theme}</span>
     <span>theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>`;
@@ -266,5 +272,41 @@ export function renderAbout(): string {
         <button class="btn small ghost" data-action="open-link" data-url="https://web.oswave.io">web.oswave.io</button>
       </div>
       <p class="mut" style="margin-top:10px">oswave.io: what wave is and how to join. web.oswave.io: wave in your browser, with bots, dapps and your wallet.</p>
+    </div>`;
+}
+
+/** What an empty feed says. */
+export function emptyText(state: State, view: State["view"]): string {
+  if (state.loading) return "loading…";
+  if (view === "following") return "no posts yet. follow people from a profile, or open global.";
+  if (view === "foryou") return "nothing ranked yet. like a few posts in global or following (👍 or l) and for you learns what you like.";
+  if (view === "mentions") return "no mentions yet.";
+  if (view === "global" && state.settings.globalScope === "wave") return "no posts made with wave | post yet. switch to all nostr to see everything.";
+  if (view === "global") return "nothing yet. global only shows what the relays return.";
+  if (view === "profile") return "no posts here yet.";
+  return "no posts yet. this is a web of trust: follow a few people and their posts appear here.<br />press <b>n</b> to write the first one.";
+}
+
+/** The post box above the feed. */
+export function composerHtml(state: State, composer: string, busy: boolean): string {
+  const count = countGraphemes(composer);
+  const over = count > 280;
+  const relays = state.settings.relays.length;
+  return `
+    <div class="compose">
+      <textarea id="composer-text" placeholder="what's happening? plain text, 280 characters, no servers." maxlength="2000"></textarea>
+      <div class="row">
+        <div class="left">
+          <span class="counter${over ? " over" : ""}" id="counter">${count}/280</span>
+          ${state.settings.accounts.length > 1 && state.identity ? `<span>as ${escapeHtml(authorName(state, state.identity.pubkey))}</span>` : ""}
+          <span>to ${relays} ${relays === 1 ? "relay" : "relays"}</span>
+          <span class="mut">pow ${state.settings.minDifficulty}</span>
+          ${busy ? '<span class="stamp">stamping…</span>' : ""}
+        </div>
+        <div class="left">
+          <span class="mut">enter to post</span>
+          <button class="btn" data-action="post" ${busy || over || count === 0 ? "disabled" : ""}>post</button>
+        </div>
+      </div>
     </div>`;
 }
