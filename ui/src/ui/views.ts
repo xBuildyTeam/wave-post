@@ -63,7 +63,7 @@ export function renderSettings(state: State): string {
       <h4>account</h4>
       ${row("npub", npub)}
       ${row("name", me ? authorName(state, me) : "—")}
-      <div class="row"><span class="lbl">key</span><span class="mut">${state.host.accounts ? "kept by wave in your system keychain" : state.settings.passphraseLock ? "locked with a passphrase (ncryptsec)" : "nsec in the host secret store"}</span></div>
+      <div class="row"><span class="lbl">key</span><span class="mut">${state.host.accounts ? "kept by wave, never by this app" : state.settings.passphraseLock ? "locked with a passphrase (ncryptsec)" : "nsec in the host secret store"}</span></div>
       <div class="row" style="margin-top:6px;gap:8px">
         <button class="btn small ghost" data-action="modal" data-modal="profile-edit">edit profile</button>
         <button class="btn small ghost" data-action="show-backup">back up key</button>

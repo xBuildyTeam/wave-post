@@ -47,7 +47,7 @@ export function renderModal(state: State): string {
         // Wave dApp: Wave makes and keeps the key in its own window; this app never sees it.
         return shell(
           adding ? "add an account" : "sign in",
-          `<p>on nostr your key is your account. wave keeps it in your system keychain and signs for wave | post, so this app never sees it.</p>
+          `<p>on nostr your key is your account. wave keeps it (your system keychain in wave desktop, encrypted in this browser on wave web) and signs for wave | post, so this app never sees it.</p>
            <div class="err" id="modal-err"></div>`,
           `${cancel}<button class="btn ghost" data-action="import-key">use my key</button><button class="btn" data-action="create-key">create an account</button>`,
         );
