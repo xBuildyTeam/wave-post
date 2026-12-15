@@ -18,6 +18,7 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { randomBytes, bytesToHex, hexToBytes, utf8ToBytes, concatBytes } from "@noble/hashes/utils.js";
+import type { NostrEvent } from "../../host/types";
 
 export const CHAT_KEY_D = "wave.post.chatkey";
 export const PV = "wpchat1";
@@ -39,9 +40,20 @@ export interface ChatKeys {
   ecdhSecret: Uint8Array;
 }
 
-/** Deterministic chat keys from a Nostr secret key (32 bytes). */
-export function chatKeysFrom(nostrSecret: Uint8Array): ChatKeys {
-  const seed = hkdf(sha256, nostrSecret, utf8ToBytes("wave-post chat keys v1"), utf8ToBytes("kem+ecdh"), 64 + 48);
+/** How long the chat seed is: 64 bytes for ML-KEM-1024, 48 for the P-384 scalar (WDP 0.5 CHAT_SEED). */
+export const CHAT_SEED_BYTES = 112;
+
+/**
+ * The chat seed from a Nostr secret key (32 bytes). Wave derives the same 112 bytes for a dApp (WDP 0.5
+ * nostr.chatSeed), so chats made in the app open in the dApp and the other way round.
+ */
+export function chatSeedFrom(nostrSecret: Uint8Array): Uint8Array {
+  return hkdf(sha256, nostrSecret, utf8ToBytes("wave-post chat keys v1"), utf8ToBytes("kem+ecdh"), CHAT_SEED_BYTES);
+}
+
+/** Chat keys from a 112-byte seed: ML-KEM-1024 from the first 64 bytes, the P-384 scalar from the rest. */
+export function keysFromSeed(seed: Uint8Array): ChatKeys {
+  if (seed.length !== CHAT_SEED_BYTES) throw new Error(`a chat seed is ${CHAT_SEED_BYTES} bytes`);
   const kem = ml_kem1024.keygen(seed.slice(0, 64));
   // A 48-byte value reduced into a valid P-384 scalar.
   const n = p384.Point.Fn.ORDER;
@@ -49,6 +61,11 @@ export function chatKeysFrom(nostrSecret: Uint8Array): ChatKeys {
   x = (x % (n - 1n)) + 1n;
   const ecdhSecret = hexToBytes(x.toString(16).padStart(96, "0"));
   return { kemPublic: kem.publicKey, kemSecret: kem.secretKey, ecdhPublic: p384.getPublicKey(ecdhSecret, true), ecdhSecret };
+}
+
+/** Deterministic chat keys from a Nostr secret key (32 bytes). */
+export function chatKeysFrom(nostrSecret: Uint8Array): ChatKeys {
+  return keysFromSeed(chatSeedFrom(nostrSecret));
 }
 
 export interface PublicChatKey {
@@ -140,6 +157,30 @@ export const hashHex = (s: string): string => bytesToHex(sha256(enc.encode(s)));
 
 export function signHash(hash: string, nostrSecret: Uint8Array): string {
   return bytesToHex(schnorr.sign(hexToBytes(hash), nostrSecret));
+}
+
+/** A fresh throwaway key for a drop-off: never the account key, so a relay can't see who sent it. */
+export function throwawayKey(): Uint8Array {
+  for (;;) {
+    const sk = randomBytes(32);
+    try {
+      schnorr.getPublicKey(sk);
+      return sk;
+    } catch {
+      /* not a valid scalar (once in a very long while): take another */
+    }
+  }
+}
+
+/**
+ * A signed Nostr event from any 32-byte key. The app makes its drop-off events here instead of pulling in a
+ * Nostr client: the dApp build has no signing library for account keys, and this only ever signs with a
+ * throwaway. Same id and signature format as any other Nostr event.
+ */
+export function signedEvent(sk: Uint8Array, kind: number, tags: string[][], content: string, at = Math.floor(Date.now() / 1000)): NostrEvent {
+  const pubkey = bytesToHex(schnorr.getPublicKey(sk));
+  const id = bytesToHex(sha256(utf8ToBytes(JSON.stringify([0, pubkey, at, kind, tags, content]))));
+  return { id, pubkey, created_at: at, kind, tags, content, sig: bytesToHex(schnorr.sign(hexToBytes(id), sk)) };
 }
 
 export function verifyHash(hash: string, sig: string, pubkey: string): boolean {

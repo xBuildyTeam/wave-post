@@ -6,19 +6,40 @@ import type { State } from "./state";
 import { selfPubkey, authorName } from "./state";
 import { NOSTR_KINDS } from "./config";
 import { isVerifiedEvent } from "./lib/events";
-import { chatKeyContent, chatKeysFrom, CHAT_KEY_D, hexToBytes, bytesToHex, newChatId, newChatKey, parseChatKeyContent, watchMailboxes, type ChatKeys, type PublicChatKey } from "./lib/chat/crypto";
-import { addMsg, heads, makeMsg, missing, notBehind, MAX_MEMBERS, MAX_TEXT, unreadCount, ordered, type Chat, type ChatMsg } from "./lib/chat/ledger";
-import { DROP_KIND, deleteDrop, inviteDrop, msgDrop, openInviteDrop, openMsgDrop, watchInviteMailboxes } from "./lib/chat/drops";
+import { chatKeyContent, chatSeedFrom, keysFromSeed, signHash, CHAT_KEY_D, CHAT_SEED_BYTES, hexToBytes, bytesToHex, newChatId, newChatKey, parseChatKeyContent, watchMailboxes, type ChatKeys, type PublicChatKey } from "./lib/chat/crypto";
+import { addMsg, heads, makeMsg, missing, notBehind, MAX_MEMBERS, MAX_TEXT, unreadCount, ordered, type Chat, type ChatMsg, type MsgSign } from "./lib/chat/ledger";
+import { DROP_KIND, deleteDrop, inviteDrop, msgDrop, openInviteDrop, openMsgDrop, watchInviteMailboxes, type MetaSign } from "./lib/chat/drops";
 
 type Filter = Record<string, unknown>;
 interface PoolLike {
   fetch(filters: Filter[], opts?: { timeoutMs?: number; quorum?: number; only?: readonly string[]; onEvent?: (e: NostrEvent) => void }): Promise<NostrEvent[]>;
   publish(event: NostrEvent, only?: readonly string[]): Promise<Array<{ ok: boolean }>>;
 }
+/** Where a chat message or invite gets signed. On this computer that's the account key in the app; in the dApp
+ *  Wave holds the key and signs the chat text it builds itself (WDP 0.5 nostr.chatSign), so the app never has it. */
+export interface ChatSigner {
+  /** The 112-byte chat seed for the current account (null when there is no account). */
+  seed(): Promise<Uint8Array | null>;
+  /** Signature over a message (the host builds the text from these fields; the app signs the id). */
+  msg: MsgSign;
+  /** Signature over an invite's details. */
+  meta: MetaSign;
+}
+
+/** Signs with the account key on this computer. */
+export function localSigner(secret: Uint8Array): ChatSigner {
+  return {
+    seed: async () => chatSeedFrom(secret),
+    msg: (_m, id) => signHash(id, secret),
+    meta: (_meta, hash) => signHash(hash, secret),
+  };
+}
+
 export interface ChatCtx {
   state(): State;
   pool(): PoolLike;
-  secret(): Uint8Array | null;
+  /** null when there is no account to sign chats with */
+  signer(): ChatSigner | null;
   sign(t: { kind: number; content: string; tags: string[][]; created_at: number }): Promise<NostrEvent>;
   repaint(): void;
   status(text: string): void;
@@ -83,13 +104,24 @@ export async function loadChats(): Promise<void> {
   if (!ctx) return;
   const s = ctx.state();
   const me = selfPubkey(s);
-  const sk = ctx.secret();
+  const sg = ctx.signer();
   chats.clear();
   keys.clear();
   handled.clear();
   openChat = null;
   owner = me ?? "";
-  myKeys = sk && sk.length === 32 ? chatKeysFrom(sk) : null;
+  myKeys = null;
+  seedError = null;
+  if (sg) {
+    try {
+      const seed = await sg.seed();
+      if (seed && seed.length === CHAT_SEED_BYTES) myKeys = keysFromSeed(seed);
+      else seedError = "private chats need your account key";
+    } catch (e) {
+      // In the dApp this is Wave's refusal: chats stay off until the person allows them.
+      seedError = String((e as Error)?.message ?? e).slice(0, 160) || "private chats aren't allowed here";
+    }
+  } else if (me) seedError = "private chats need your account key";
   if (!me) return rebuildBoxes();
   const stored =
     (await s.host.store.get<{ v: 1; chats: Chat[] }>(storeKey(me)).catch(() => null)) ??
@@ -138,8 +170,11 @@ export async function publishAndCheckKey(): Promise<KeyCheck> {
   return keyCheck;
 }
 
-/** True when this device has the account key but chats were loaded without it (load them again). */
-export const needsReload = (): boolean => !myKeys && !!ctx?.secret();
+/** Chats couldn't be opened here (no key yet, or Wave didn't allow them): the reason, once. */
+let seedError: string | null = null;
+export const chatsError = (): string | null => seedError;
+/** True when this device has an account but chats were loaded without its seed (load them again). */
+export const needsReload = (): boolean => !myKeys && !!ctx?.signer() && !seedError;
 
 export async function publishChatKey(force = false): Promise<number> {
   if (!ctx || !myKeys) return 0;
@@ -197,8 +232,8 @@ async function createChatNow(name: string, memberInputs: string[]): Promise<{ id
   if (!ctx) return { error: "not ready" };
   const s = ctx.state();
   const me = selfPubkey(s);
-  const sk = ctx.secret();
-  if (!me || !sk || sk.length !== 32 || !myKeys) return { error: "sign in first" };
+  const sg = ctx.signer();
+  if (!me || !sg || !myKeys) return { error: seedError ?? "sign in first" };
   const others = [...new Set(memberInputs.map((x) => ctx!.resolve(x.trim())).filter((x): x is string => !!x && x !== me))];
   if (!others.length) return { error: "add at least one person (npub)" };
   if (others.length + 1 > MAX_MEMBERS) return { error: `chats are up to ${MAX_MEMBERS} people` };
@@ -221,7 +256,7 @@ async function createChatNow(name: string, memberInputs: string[]): Promise<{ id
   c.status("chat started: sending invites…");
   void (async () => {
     let sent = 0;
-    for (const o of others) if (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk))) sent++;
+    for (const o of others) if (await drop(await inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sg.meta))) sent++;
     c.status(sent === others.length ? "chat started: invites sent" : `chat started; ${others.length - sent} invite(s) didn't reach a relay, try again from the chat`);
   })();
   return { id };
@@ -231,11 +266,11 @@ export async function sendChat(id: string, text: string): Promise<boolean> {
   if (!ctx) return false;
   const chat = chats.get(id);
   const key = keys.get(id);
-  const sk = ctx.secret();
+  const sg = ctx.signer();
   const me = selfPubkey(ctx.state());
   const body = text.trim().slice(0, MAX_TEXT);
-  if (!chat || !key || !sk || !me || !body) return false;
-  const m = makeMsg({ t: "msg", chat: id, from: me, body, prev: heads(chat) }, sk);
+  if (!chat || !key || !sg || !me || !body) return false;
+  const m = await makeMsg({ t: "msg", chat: id, from: me, body, prev: heads(chat) }, sg.msg);
   addMsg(chat, m);
   sending.add(m.id);
   chat.readAt = Math.max(chat.readAt, m.at);
@@ -255,11 +290,11 @@ export async function sendChat(id: string, text: string): Promise<boolean> {
 async function sendControl(chat: Chat, t: "need" | "heads", body: string): Promise<void> {
   if (!ctx) return;
   const key = keys.get(chat.id);
-  const sk = ctx.secret();
+  const sg = ctx.signer();
   const me = selfPubkey(ctx.state());
-  if (!key || !sk || !me) return;
+  if (!key || !sg || !me) return;
   // Control messages aren't part of the text chain (prev = []), so they never show as gaps.
-  await drop(msgDrop(key, makeMsg({ t, chat: chat.id, from: me, body, prev: [] }, sk), false));
+  await drop(msgDrop(key, await makeMsg({ t, chat: chat.id, from: me, body, prev: [] }, sg.msg), false));
 }
 
 /** Drop-offs that arrived before their chat was known: try them again now. */
@@ -436,14 +471,14 @@ export async function reinvite(id: string): Promise<string> {
   if (!ctx) return "not ready";
   const chat = chats.get(id);
   const key = keys.get(id);
-  const sk = ctx.secret();
+  const sg = ctx.signer();
   const me = selfPubkey(ctx.state());
-  if (!chat || !key || !sk || !me) return "not ready";
+  if (!chat || !key || !sg || !me) return "not ready";
   const others = chat.members.filter((m) => m !== me);
   const found = await fetchChatKeys(others);
   const meta = { id: chat.id, name: chat.name, members: chat.members, creator: chat.creator, createdAt: chat.createdAt };
   if (chat.creator !== me) return "only the person who started the chat can resend invites";
   let sent = 0;
-  for (const o of others) if (found.has(o) && (await drop(inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sk)))) sent++;
+  for (const o of others) if (found.has(o) && (await drop(await inviteDrop(meta, key, o, found.get(o) as PublicChatKey, sg.meta)))) sent++;
   return `invites sent to ${sent} of ${others.length}`;
 }

@@ -10,7 +10,7 @@ import { app } from "./appctx";
 import { loadEngagement, openThread, toggleLike, verifyBadges, threadReturn, rootOf } from "./engage";
 export { openThread, toggleLike, threadReturn, askWavey, scrollWavey, ensureWaveyCards };
 import { onKeyDown, askWavey, scrollWavey, ensureWaveyCards } from "./keyboard";
-import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, DROP_KIND, CHATS_AVAILABLE } from "./chats";
+import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, DROP_KIND, CHATS_AVAILABLE, localSigner } from "./chats";
 import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
@@ -831,7 +831,10 @@ async function boot(): Promise<void> {
   if (!DAPP) initChats({
     state: () => state,
     pool: () => pool,
-    secret: () => (state.identity?.secretKey?.length === 32 ? state.identity.secretKey : null),
+    signer: () => {
+      const sk = state.identity?.secretKey;
+      return sk && sk.length === 32 ? localSigner(sk) : null;
+    },
     sign: (t) => signTemplate(t),
     repaint: () => { scheduleStatusWrite(); scheduleRepaint(); },
     status: (t) => { setStatus(t); render(); },

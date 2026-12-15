@@ -1,6 +1,6 @@
 // Private chat ledger: each message is signed and points at the message(s) it follows, so every member ends up
 // with the same chain and any edit, gap or reordering shows. Pure functions, no I/O.
-import { hashHex, signHash, verifyHash } from "./crypto";
+import { hashHex, verifyHash } from "./crypto";
 
 export const MAX_MEMBERS = 8;
 export const MAX_TEXT = 2000;
@@ -35,14 +35,18 @@ export function msgId(m: Pick<ChatMsg, "t" | "chat" | "from" | "at" | "prev" | "
   return hashHex(JSON.stringify([m.chat, m.from, m.at, m.prev, m.t, m.body]));
 }
 
-export function makeMsg(
+/** What a message is signed over, and its id: the signer gets both. The app signs the id with the account key
+ *  on this computer; the dApp asks Wave to sign the fields (the host builds the text itself, WDP 0.5). */
+export type MsgSign = (m: Omit<ChatMsg, "id" | "sig">, id: string) => string | Promise<string>;
+
+export async function makeMsg(
   base: Pick<ChatMsg, "t" | "chat" | "from" | "body"> & { at?: number; prev: string[] },
-  secret: Uint8Array,
-): ChatMsg {
+  sign: MsgSign,
+): Promise<ChatMsg> {
   const at = base.at ?? Math.floor(Date.now() / 1000);
   const m = { t: base.t, chat: base.chat, from: base.from, at, prev: [...base.prev].sort(), body: base.body };
   const id = msgId(m);
-  return { ...m, id, sig: signHash(id, secret) };
+  return { ...m, id, sig: await sign(m, id) };
 }
 
 /** A message is accepted only if it's well formed, from a member of this chat, and its id and signature hold. */
