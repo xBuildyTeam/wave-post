@@ -7,7 +7,7 @@ import { relayKey } from "../lib/relayLabel";
 
 export interface PublishResult { url: string; ok: boolean; error?: string }
 /** Filter keys Wave allows a dApp to use (WDP 0.4 checkFilters). */
-const WDP_FILTER_KEYS = new Set(["ids", "authors", "kinds", "since", "until", "limit", "#e", "#p", "#t", "#d", "#client"]);
+const WDP_FILTER_KEYS = new Set(["ids", "authors", "kinds", "since", "until", "limit", "#e", "#p", "#t", "#d", "#client", "#m"]);
 
 export interface FetchOptions { quorum?: number; graceMs?: number; timeoutMs?: number; lingerMs?: number; signal?: AbortSignal; onEvent?: (event: NostrEvent) => void }
 type Filter = Record<string, unknown>;
