@@ -57,6 +57,11 @@ describe("agent tools (WDP 0.5 agent)", () => {
     }
     // The only tool that writes is the draft one, so nothing can post or sign.
     expect(tools.filter((t) => t.write).map((t) => t.name)).toEqual(["draft"]);
+    // Wave's runtime refuses the whole offer when one description or schema is too big (300 / 2000 chars).
+    for (const t of tools) {
+      expect(t.description.length).toBeLessThanOrEqual(300);
+      expect(JSON.stringify(t.params).length).toBeLessThanOrEqual(2000);
+    }
   });
 
   it("feed answers with the posts on this device, newest first, by view", async () => {
@@ -145,6 +150,18 @@ describe("agent tools (WDP 0.5 agent)", () => {
     const r = await agentAnswer("feed", {}, broken);
     expect(r.ok).toBe(false);
     expect(String((r.data as { error: string }).error)).toContain("state went away");
+  });
+
+  it("drafts read back from storage drop anything that isn't a draft", async () => {
+    const store = new Map<string, unknown>();
+    const host = { store: { get: async (k: string) => store.get(k) ?? null, set: async (k: string, v: unknown) => { store.set(k, v); }, del: async (k: string) => { store.delete(k); }, keys: async () => [...store.keys()] } } as unknown as State["host"];
+    await writeAgentDrafts(host, [{ id: "d1", text: "one", reply_to: null, at: 5 }]);
+    expect(store.get("cache-agent-drafts")).toHaveLength(1);
+    expect((await readAgentDrafts(host)).map((d) => d.text)).toEqual(["one"]);
+    store.set("cache-agent-drafts", [{ id: "d2", text: "two" }, { nope: true }, { id: "d3" }]);
+    expect((await readAgentDrafts(host)).map((d) => d.id)).toEqual(["d2"]);
+    await writeAgentDrafts(host, []);
+    expect(store.get("cache-agent-drafts")).toBeNull();
   });
 
   it("answers stay under the runtime's 32 KB limit", () => {
