@@ -316,6 +316,9 @@ export function visiblePosts(state: State): Post[] {
 export function authorName(state: State, pubkey: string): string {
   const profile = state.profiles.get(pubkey);
   if (profile?.name) return profile.name;
+  // Your own accounts keep their name even before a profile reaches the relays (in Wave it's the account name).
+  const own = state.settings.accounts.find((a) => a.pubkey === pubkey);
+  if (own?.name) return own.name;
   return `${pubkey.slice(0, 6)}…${pubkey.slice(-4)}`;
 }
 
