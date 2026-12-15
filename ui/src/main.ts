@@ -12,6 +12,8 @@ export { openThread, toggleLike, threadReturn, askWavey, scrollWavey, ensureWave
 import { onKeyDown, askWavey, scrollWavey, ensureWaveyCards } from "./keyboard";
 import { openChat, initChats, loadChats, chatFilters, handleDrop, publishChatKey, afterLoad, startChatPoll, chatOwner, needsReload, unreadTotal, chatsReady, DROP_KIND, CHATS_AVAILABLE, localSigner } from "./chats";
 import { waveChatSigner } from "./dapp/chat-signer";
+import { startDappAgent } from "./dapp/agent";
+import { readAgentDrafts, writeAgentDrafts } from "./lib/agent-tools";
 import { renderChats } from "./ui/chats";
 import { createTauriHost, isTauri } from "./host/tauri";
 import { defaultSettings, type Settings, FEED_LIMIT, FEED_WINDOW_SECONDS, NOSTR_KINDS, RSS_REFRESH_MS, WAVE_RELAY, WAVE_NEWS_PUBKEY } from "./config";
@@ -559,13 +561,9 @@ async function saveCache(): Promise<void> {
 
 /* ---------- agent drafts (wave-post mcp) and the status file for the bar widget ---------- */
 
-const DRAFTS_KEY = "cache-agent-drafts";
-type AgentDraft = State["agentDrafts"][number];
-
 async function checkAgentDrafts(): Promise<void> {
-  if (DAPP) return;
-  const list = await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null);
-  const clean = (Array.isArray(list) ? list : []).filter((d) => d && typeof d.id === "string" && typeof d.text === "string").slice(0, 20);
+  // In the dApp these come from Wave's assistant (WDP 0.5 agent tools); in the app from wave-post mcp.
+  const clean = await readAgentDrafts(state.host);
   const before = state.agentDrafts.map((d) => d.id).join();
   if (clean.map((d) => d.id).join() === before) return;
   state.agentDrafts = clean;
@@ -573,10 +571,8 @@ async function checkAgentDrafts(): Promise<void> {
 }
 
 export async function dropAgentDraft(id: string): Promise<void> {
-  if (DAPP) return;
-  const list = (await state.host.store.get<AgentDraft[]>(DRAFTS_KEY).catch(() => null)) ?? [];
-  const rest = (Array.isArray(list) ? list : []).filter((d) => d.id !== id);
-  await state.host.store.set(DRAFTS_KEY, rest.length ? rest : null).catch(() => undefined);
+  const rest = (await readAgentDrafts(state.host)).filter((d) => d.id !== id);
+  await writeAgentDrafts(state.host, rest);
   state.agentDrafts = state.agentDrafts.filter((d) => d.id !== id);
   render();
 }
@@ -836,7 +832,7 @@ function startFeedTimer(): void {
 /* ---------- input ---------- */
 
 function registerApp(): void {
-  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, dropAgentDraft, ensureChats, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList, scrollChatToEnd, scheduleStatusWrite, scheduleCacheSave, scheduleRepaint, publish, modalIsSticky });
+  Object.assign(app, { HOST_ACCOUNT_ACTIONS, SECRET_NCRYPTSEC, SECRET_NSEC, acctSecret, activateAccount, askWavey, bumpData, connectAndLoad, currentRelays, checkAgentDrafts, dropAgentDraft, ensureChats, ensureWaveyCards, modalError, openThread, post, publishProfile, refreshFeeds, rememberAccount, render, resolvePubkey, saveSettings, scrollWavey, setStatus, signTemplate, switchAccount, switchView, syncHostAccounts, toggleLike, value, setComposer, getComposer, growList, scrollChatToEnd, scheduleStatusWrite, scheduleCacheSave, scheduleRepaint, publish, modalIsSticky });
   Object.defineProperties(app, {
     state: { get: () => state },
     pool: { get: () => pool },
@@ -892,6 +888,8 @@ async function boot(): Promise<void> {
   if (read) state.read = new Set(read);
   await restoreCache();
   void checkAgentDrafts();
+  // The dApp offers its tools to Wave's assistant (nothing runs without the person's ok in Wave).
+  if (DAPP) startDappAgent(() => state);
   window.addEventListener("beforeunload", () => void saveCache());
 
   document.addEventListener("keydown", onKeyDown);
