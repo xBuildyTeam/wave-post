@@ -6,6 +6,9 @@ import { wave } from "./wave";
 import { relayKey } from "../lib/relayLabel";
 
 export interface PublishResult { url: string; ok: boolean; error?: string }
+/** Filter keys Wave allows a dApp to use (WDP 0.4 checkFilters). */
+const WDP_FILTER_KEYS = new Set(["ids", "authors", "kinds", "since", "until", "limit", "#e", "#p", "#t", "#d", "#client"]);
+
 export interface FetchOptions { quorum?: number; graceMs?: number; timeoutMs?: number; lingerMs?: number; signal?: AbortSignal; onEvent?: (event: NostrEvent) => void }
 type Filter = Record<string, unknown>;
 type Handler = { onEvent: (e: NostrEvent) => void; onEose: (relays: number, of: number) => void };
@@ -39,6 +42,9 @@ export class RelayPool {
   skipped(): Set<string> { return new Set(); }
 
   private async open(filters: Filter[], h: Handler): Promise<string> {
+    // Wave refuses a whole request when one filter uses a key it doesn't allow (WDP 0.4), so drop those filters.
+    filters = filters.filter((f) => Object.keys(f).every((k) => WDP_FILTER_KEYS.has(k)));
+    if (!filters.length) throw new Error("no filters Wave allows");
     while (handlers.size >= MAX_OPEN && this.lingering.length) this.drop(this.lingering.shift()!);
     const id = `f${++seq}`;
     handlers.set(id, h);
