@@ -1,18 +1,20 @@
-# Wave Post v1 spec
+# Wave Post design
 
 Wave Post is a public, text-only feed on Nostr that keeps working when big clouds (Cloudflare and friends) go down. It needs no Wave account. Your key is your account. Wave badges are optional proofs minted on Theta.
 
-Decided by Eddie on 2026-12-09: name **Wave Post**; v1 ships as (1) a pop-out window in Wave desktop and (2) a standalone app packaged for Omarchy. Windows, Mac and Android standalone builds come later from the same code (Tauri 2). Wave badge minting is built in. `docs/mockup.png` / `docs/mockup.html` is the design reference.
+This is the design the code follows; source comments point at its sections ("SPEC sec 7"). v1 ships as (1) a pop-out window in Wave desktop and (2) a standalone app packaged for Omarchy. Windows, Mac and Android standalone builds come later from the same code (Tauri 2). Wave badge minting is built in. `docs/mockup.png` / `docs/mockup.html` is the design reference.
 
 ## 1. Repo layout
 
 ```
-ui/                 shared web app (TypeScript + Vite, no UI framework, deps: nostr-tools only)
+ui/                 shared web app (TypeScript + Vite, no UI framework, deps: nostr-tools and the @noble crypto libraries)
   src/host/types.ts the Host interface below (the only way the UI reaches the OS)
   src/host/tauri.ts Tauri host (invoke)
   src/host/web.ts   dev/test host (localStorage, direct network) used by tests and `npm run dev`
 src-tauri/          Tauri 2 shell for the standalone app (Linux first)
-docs/               mockup, decisions
+docs/               mockup and design notes
+packaging/arch/     PKGBUILD for Arch and Omarchy
+omarchy/plugin/     read-only Omarchy bar widget
 .github/workflows/ci.yml   ui tests + ui build + `cargo tauri build --no-bundle` on ubuntu; uploads ui/dist and the linux binary
 ```
 
@@ -51,7 +53,7 @@ Posts: plain text, max 280 characters (count graphemes with Intl.Segmenter). Not
 
 ## 4. Screens (match the mockup)
 
-Left rail: home, following, mentions, feeds (rss), profile, network, settings, with `g h`-style shortcuts. Center: composer (280 counter, "to N relays", post with Enter/Ctrl+Enter) and the list. Right panel: network (private route status), relays (name + dot), feeds. Footer: key hints (j/k move, n new post, r reply, s repost-as-quote not needed in v1, m mute, / search loaded posts, ? help). Selected post gets an accent left border.
+Left rail: global, for you, following, mentions, chats, feeds (rss), profile, network, settings, wavey (offline help), with `g g`-style shortcuts. Center: composer (280 counter, "to N relays", post with Enter/Ctrl+Enter) and the list. Right panel: network (private route status), relays (name + dot), feeds. Footer: key hints (j/k move, n new post, r reply, s repost-as-quote not needed in v1, m mute, / search loaded posts, ? help). Selected post gets an accent left border.
 
 First run:
 1. Consent screen, one checkbox "I understand" required: posts are public and copies can't be recalled; the private route hides your IP from relays (on by default), turning it off shows your IP to every relay; deletes are only requests; losing your key means losing the account and nobody can recover it.
@@ -60,10 +62,10 @@ First run:
 
 ## 5. Feeds
 
-- **home** (default): web of trust. People you follow plus people they follow (fetch kind 3 of follows), minus muted and block-listed. New users with no follows see a short "suggested" set: the Wave Post starter list (config, may be empty) plus the following tab hint.
+- **global** (default): every post from your relays after the spam filters, with a switch between posts made with Wave Post and all of Nostr.
+- **for you**: ranked on this computer from your own likes and replies (people you follow, people they follow, Wave News); see `ui/src/lib/foryou.ts` for the scoring. Nothing about what you like leaves the device except the public likes themselves.
 - **following**: only people you follow.
 - **mentions**: posts with your `p` tag.
-- **everyone**: opt-in tab (Settings toggle "Show everyone"), the raw firehose after spam filters.
 - **feeds (rss)**: RSS 2.0, RSS 1.0/RDF, Atom and JSON Feed fetched through `host.fetchText`, parsed with DOMParser, shown as plain text items tagged `rss`, refreshed every 15 min while open. OPML import and export. Items can be "shared" into the composer as title + link.
 - **profile**: your posts and anyone's profile; follow/unfollow, mute, report.
 - "Export my posts as RSS": builds an Atom file of your own kind 1 posts and saves it via `saveFile`.
@@ -102,6 +104,14 @@ Omarchy look: monospace UI (`"JetBrainsMono Nerd Font", "JetBrains Mono", ui-mon
 
 Signing/verify against nostr-tools; fake or tampered events rejected; NIP-13 mining reaches the target and the counter checks it; grapheme counting; relay labels never show an IP (including IPv6 and URLs with userinfo); every spam rule; RSS/Atom/JSON Feed parsing and Atom export; badge verification (valid, wrong creator, tampered event, bad schema, shaOk false).
 
-## 11. Not in v1
+## 11. Private chats
 
-DMs, images, push notifications, search beyond loaded posts, Windows/Mac/Android standalone installers, bundled Tor in Wave desktop on Windows (v1 uses a running Tor if present, otherwise asks before going direct).
+One-to-one and groups up to 8, built on the design in `docs/nodes-and-private-chats.md`: post-quantum chat keys (ML-KEM-1024 + P-384) derived from the account key, a signed hash-chained message ledger with the same order for every member, sealed drop-offs that expire after 7 days, rotating mailbox tags and resync on return. Group members are fixed and there is no forward secrecy yet.
+
+## 12. Local agents (Omarchy)
+
+`wave-post mcp` is an MCP server over stdio for agents on the same computer (Claude Code, opencode). It reads the feed the app saved on disk and offers five tools: feed, search, thread, status and draft. It opens no ports, holds no keys, never sees private chats, and its only write is a draft the user posts or discards in the app.
+
+## 13. Not in v1
+
+Images, push notifications, search beyond loaded posts, Windows/Mac/Android standalone installers, chats with other Nostr apps, forward secrecy for chats.

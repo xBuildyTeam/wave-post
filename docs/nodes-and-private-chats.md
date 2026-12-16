@@ -1,6 +1,6 @@
-# Wave Post nodes and private chats (design v0.1, not approved for build)
+# Wave Post nodes and private chats
 
-Decided with Eddie on 2026-12-10. This is a design note only; nothing here is built yet.
+Design note from 2026-12-10. Private chats are built (SPEC sec 11). Public-post nodes, beyond the single Wave relay, are not built yet.
 
 ## Public posts: every install can be a node
 

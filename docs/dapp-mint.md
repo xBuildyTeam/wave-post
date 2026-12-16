@@ -1,44 +1,32 @@
-# Minting wave | post as a Wave dApp (post.dapps.theta)
+# wave | post as a Wave dApp
 
-The packet is the whole app as it runs inside Wave: 22 code files plus wave.dapp.json, about 219 KB (224,532
-B in all, the largest file 16,038 B), each file one public card (16 KB max). Keys and relays stay in the
-host app (WDP 0.5 "nostr" permission), and private chats work in the dApp through Wave's "chat" permission:
-Wave derives the chat keys from your account key and signs each message, so the dApp never sees the account
-key. Wave's assistant can use the app's five tools through the "agent" permission, after you allow it once,
-and the only thing a tool can write is a draft you post or discard.
+The same UI also runs as a Wave dApp at `post.dapps.theta`, inside Wave desktop and Wave Web. The dApp
+build (`npm run dapp:packet` in `ui/`) writes a packet to `ui/dapp-packet/post/`: the app split into
+code files of at most 16 KB each plus a `wave.dapp.json` manifest. Every file is minted as a public card
+on Theta, and Wave reads each card back and checks its sha256 before the app runs.
 
-Minting runs in **Wave OS** with Wave's official signer (the wallet Wave OS already holds), the same way
-Wave Trainer was minted. Nothing is signed in Wave desktop.
+The dApp never holds keys or talks to relays itself. It asks the host through these permissions:
 
-## 1. Test it before minting (Wave desktop dev.61+, or Wave Web)
-dApps sidebar › **Run a dApp folder** › pick the `post` folder. Check: the relays panel comes up
-(the Wave relay takes up to ~30 s over Tor), Global loads, post a note, like (l), open a thread (Enter),
-Wavey (w), chats (g c: Wave asks once for the chat keys), and the assistant tools (allow them in Wave's bar,
-then ask for a feed or a draft and see it under agent drafts on the network page). Nothing here is minted.
+- `nostr`: the host keeps the account key and the relay connections, and signs, publishes and
+  subscribes for the app. Wave desktop sends this over Tor; Wave Web goes through its relay gateway.
+- `chat`: the host gives the app a one-way chat seed derived from the account key and signs chat
+  messages and invites itself. Wave asks once per dApp before allowing it.
+- `agent`: the app offers its five tools (feed, search, thread, status, draft) to Wave's assistant.
+  Wave asks once per dApp, the user can turn it off, and the only write is a draft the user posts or
+  discards.
 
-## 2. Wave OS: publish once so it has the 0.5 rules
-waveos-app @a13915c raises the bundle signer to WDP 0.5 (24 code files, 256 KB, plus the chat and agent
-permissions). Publish Wave OS once so the live app has it.
+## Testing a build
 
-## 3. Wave OS: create the name
-Bots › Admin › Names › Create names: `post` under dapps.theta (treasury-owned; the signer must be approved
-on its resolver, same as swap and trainer).
+In Wave, dApps › **Run a dApp folder** › pick `ui/dapp-packet/post`. Check that relays come up, Global
+loads, posting, likes, threads, Wavey (`w`), chats (`g c`) and the assistant tools all work. Nothing is
+minted when running a folder.
 
-## 4. Wave OS: Sign official dApp › Bundle
-Bots › Admin › Sign dApp (or /admin/sign-dapp) › **Bundle** tab.
-1. Pick the `post` folder (drop the folder or pick its files, including wave.dapp.json).
-2. Checks must all be green. Dry run shows the cost per card and the total.
-3. Approve the batch, then mint: one card per file (23: 22 code files and wave.dapp.json), each read back
-from Theta and checked.
-4. Manifest, then the listing, then point post.dapps.theta at the listing. Each step shows what it signs.
-If it stops, the run can be resumed from the banner: cards already minted are reused, never minted twice.
+## Minting
 
-## 5. Confirm
-Wave desktop › dApps: wave | post shows **Runs on Theta (every file checked)**. Opening it reads every card
-back and refuses to run if any file doesn't match its sha256. Wave Web (/d/post) needs the same 0.5 rules
-update before it can run it.
+Official builds are minted by Wave's bundle signer in Wave OS (Admin › Sign dApp › Bundle). It checks the
+packet (file count, sizes, permissions and a secret scan), mints one card per file and reads each back,
+then mints the manifest and listing and points `post.dapps.theta` at the listing. An interrupted run
+resumes without minting a card twice.
 
-## Updates
-Rebuild (`npm run dapp:packet` in ui/), test with Run a dApp folder, then run the Bundle signer again:
-unchanged files match their existing cards by content and are reused, only changed sections are minted,
-plus a new manifest and listing.
+For an update, rebuild the packet and run the bundle signer again: files that did not change match their
+existing cards and are reused, so only changed files are minted, plus a new manifest and listing.
