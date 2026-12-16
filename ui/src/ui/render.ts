@@ -237,16 +237,24 @@ export function renderRight(state: State): string {
 export function renderFooter(state: State): string {
   const theme = state.settings.passphraseLock ? "locked" : "unlocked";
   return `
-    <span><b>j/k</b> move</span>
-    <span><b>n</b> new post</span>
-    <span><b>r</b> reply</span>
-    <span><b>/</b> search</span>
-    <span><b>m</b> mute</span>
-    <span><b>?</b> help</span>
+    <span class="kh"><span><b>j/k</b> move</span><span><b>n</b> new post</span><span><b>r</b> reply</span><span><b>/</b> search</span><span><b>m</b> mute</span><span><b>?</b> help</span></span>
     ${state.status ? `<span class="status-msg">${escapeHtml(state.status)}</span>` : ""}
-    <span class="spacer"></span>
-    <span>key ${theme}</span>
-    <span>theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>`;
+    <span class="spacer kh"></span>
+    <span class="kh">key ${theme}</span>
+    <span class="kh">theme: ${escapeHtml(state.host.kind === "tauri" ? "omarchy (live)" : "tokyo night (fallback)")}</span>
+    ${mobileBar(state)}`;
+}
+
+/** The bottom bar narrow windows show instead of the key hints (styles.css hides it on wide ones). */
+function mobileBar(state: State): string {
+  const open = state.pane;
+  const now = open !== "main" ? open : state.view === "chats" ? "chats" : "feed";
+  const unread = CHATS_AVAILABLE ? unreadTotal(selfPubkey(state)) : 0;
+  const tab = (id: string, label: string) =>
+    `<button class="mb-${id}${now === id ? " on" : ""}" data-action="pane" data-pane="${id}">${label}</button>`;
+  return `<nav class="mbar" data-open="${open}">${tab("menu", "menu")}${tab("feed", "feed")}${
+    CHATS_AVAILABLE ? tab("chats", `chats${unread ? ` <span class="badge">${unread}</span>` : ""}`) : ""
+  }${tab("network", "network")}</nav>`;
 }
 
 export function renderThread(state: State): string {

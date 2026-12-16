@@ -78,6 +78,8 @@ export interface State {
   read: Set<string>;
   hidden: Map<string, string[]>;
   view: View;
+  /** Narrow windows show one column; the bottom bar switches it between the feed, the menu and the network panel. */
+  pane: "main" | "menu" | "network";
   profilePubkey: string | null;
   selected: string | null;
   search: string;
@@ -121,6 +123,7 @@ export function createState(host: Host, settings: Settings = defaultSettings()):
     read: new Set(),
     hidden: new Map(),
     view: "foryou",
+    pane: "main",
     profilePubkey: null,
     selected: null,
     search: "",

@@ -65,6 +65,20 @@ export async function handleAction(action: string, el: HTMLElement): Promise<voi
     return;
   }
   switch (action) {
+    case "pane": {
+      // Narrow windows: menu and network take over the one column; feed and chats bring it back.
+      const p = data.pane;
+      state.modal = null;
+      if (p === "menu" || p === "network") {
+        state.pane = state.pane === p ? "main" : p;
+        render();
+      } else {
+        state.pane = "main";
+        const feeds: State["view"][] = ["global", "foryou", "following", "mentions"];
+        await switchView(p === "chats" ? "chats" : feeds.includes(state.view) ? state.view : "foryou");
+      }
+      return;
+    }
     case "view":
       state.selected = null;
       state.modal = null;

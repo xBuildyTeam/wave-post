@@ -142,6 +142,7 @@ kbd { font-family: inherit; color: var(--muted); }
 }
 .foot b { color: var(--accent); font-weight: 400; }
 .foot .spacer { margin-left: auto; }
+.foot .kh { display: inline-flex; gap: 18px; }
 
 /* modals */
 .overlay {
@@ -245,3 +246,30 @@ kbd { font-family: inherit; color: var(--muted); }
 .chat-help { padding: 6px 14px 10px; font-size: 12px; border-bottom: 1px solid var(--line, #232838); }
 .btn.tiny { padding: 1px 6px; font-size: 11px; }
 .status-msg { color: var(--accent, #34d399); margin-left: 12px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Narrow windows: one column, and a bottom bar in place of the key hints switches it between the
+   feed, chats, the menu (left rail) and the network panel (right). */
+.mbar { display: none; }
+@media (max-width: 980px) {
+  .win { grid-template-rows: minmax(0, 1fr) auto; }
+  .foot { flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
+  .foot .kh { display: none; }
+  .foot .status-msg { margin: 0; padding: 5px 12px 0; max-width: none; }
+  .mbar { display: flex; }
+  .mbar button {
+    flex: 1; height: 40px; background: none; border: 0; border-right: 1px solid var(--border);
+    color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .mbar button:last-child { border-right: 0; }
+  .mbar button.on { color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
+  .mbar .badge { margin-left: 4px; }
+  .mbar .mb-menu { display: none; }
+  .win:has(.mbar[data-open="network"]) .main { display: none; }
+  .win:has(.mbar[data-open="network"]) .right { display: block; grid-column: 2; grid-row: 1; border-left: 0; }
+}
+@media (max-width: 720px) {
+  .mbar .mb-menu { display: block; }
+  .win:has(.mbar[data-open="menu"]) .main { display: none; }
+  .win:has(.mbar[data-open="menu"]) .rail { display: flex; grid-column: 1; grid-row: 1; border-right: 0; overflow-y: auto; }
+  .win:has(.mbar[data-open="network"]) .right { grid-column: 1; }
+}

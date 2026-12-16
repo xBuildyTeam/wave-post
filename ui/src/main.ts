@@ -125,6 +125,7 @@ function memoVisiblePosts(): ReturnType<typeof visiblePosts> {
 /** Switch views with a short "loading" bar first, so a big feed never looks frozen. */
 export async function switchView(next: State["view"]): Promise<void> {
   state.view = next;
+  state.pane = "main";
   const list = root.querySelector("#list");
   list?.classList.add("switching");
   await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
