@@ -4,9 +4,9 @@
 // goes through a local SOCKS5 proxy (arti or Tor), and nothing on screen ever shows an IP.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod mcp;
 mod chain;
 mod fetch;
+mod mcp;
 mod net;
 mod store;
 mod theme;

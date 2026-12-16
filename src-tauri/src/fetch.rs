@@ -76,7 +76,9 @@ pub fn check_url(u: &url::Url) -> Result<(), String> {
 async fn check_resolved(u: &url::Url) -> Result<(), String> {
     let host = u.host_str().ok_or("that address has no host")?;
     let port = u.port_or_known_default().unwrap_or(443);
-    let addrs = tokio::net::lookup_host((host, port)).await.map_err(|_| "couldn't find that site".to_string())?;
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| "couldn't find that site".to_string())?;
     for a in addrs {
         if blocked_ip(a.ip()) {
             return Err("local and private addresses are not allowed".into());
@@ -114,11 +116,13 @@ pub async fn fetch_text(raw: &str, route: Route) -> Result<FetchTextResult, Stri
     if matches!(route, Route::Direct) {
         check_resolved(&u).await?;
     }
-    let mut res = client(route)?
-        .get(u)
-        .send()
-        .await
-        .map_err(|e| if e.is_timeout() { "the feed took too long".to_string() } else { "couldn't load that feed".to_string() })?;
+    let mut res = client(route)?.get(u).send().await.map_err(|e| {
+        if e.is_timeout() {
+            "the feed took too long".to_string()
+        } else {
+            "couldn't load that feed".to_string()
+        }
+    })?;
     let status = res.status().as_u16();
     let content_type = res
         .headers()
@@ -133,7 +137,11 @@ pub async fn fetch_text(raw: &str, route: Route) -> Result<FetchTextResult, Stri
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(FetchTextResult { status, text: String::from_utf8_lossy(&body).into_owned(), content_type })
+    Ok(FetchTextResult {
+        status,
+        text: String::from_utf8_lossy(&body).into_owned(),
+        content_type,
+    })
 }
 
 #[cfg(test)]
@@ -170,7 +178,11 @@ mod tests {
 
     #[test]
     fn allows_public_feeds() {
-        for s in ["https://example.com/feed.xml", "http://93.184.216.34/rss", "https://[2606:4700::1]/atom"] {
+        for s in [
+            "https://example.com/feed.xml",
+            "http://93.184.216.34/rss",
+            "https://[2606:4700::1]/atom",
+        ] {
             assert!(!refused(s), "should allow {s}");
         }
     }

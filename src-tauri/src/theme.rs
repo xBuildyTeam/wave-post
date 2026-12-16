@@ -17,7 +17,11 @@ pub fn parse_colors(src: &str) -> Option<HashMap<String, String>> {
             _ => None,
         })
         .collect();
-    if colors.is_empty() { None } else { Some(colors) }
+    if colors.is_empty() {
+        None
+    } else {
+        Some(colors)
+    }
 }
 
 fn is_hex_color(s: &str) -> bool {

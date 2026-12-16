@@ -54,7 +54,8 @@ fn uint(b: &[u8]) -> Result<usize, String> {
 }
 
 fn slice(d: &[u8], start: usize, len: usize) -> Result<&[u8], String> {
-    d.get(start..start.checked_add(len).ok_or("overflow")?).ok_or_else(|| "short abi data".to_string())
+    d.get(start..start.checked_add(len).ok_or("overflow")?)
+        .ok_or_else(|| "short abi data".to_string())
 }
 
 pub struct DecodedLog {
@@ -93,7 +94,13 @@ pub fn decode_card_log(topics: &[String], data_hex: &str) -> Result<DecodedLog, 
     let id = uint(&id_bytes)? as u64;
     let creator_hex = topics[2].trim_start_matches("0x");
     let creator = format!("0x{}", &creator_hex[creator_hex.len().saturating_sub(40)..]).to_lowercase();
-    Ok(DecodedLog { id, creator, content_hash, tags, content })
+    Ok(DecodedLog {
+        id,
+        creator,
+        content_hash,
+        tags,
+        content,
+    })
 }
 
 async fn rpc(client: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
@@ -127,7 +134,12 @@ pub async fn read_card(r: &str, route: Route) -> Result<CardInfo, String> {
     let sel = &keccak(b"cards(uint256)")[..4];
     let mut call = sel.to_vec();
     call.extend_from_slice(&u256(id));
-    let res = rpc(&client, "eth_call", json!([{ "to": BRAINVAULT_V3, "data": hex0x(&call) }, "latest"])).await?;
+    let res = rpc(
+        &client,
+        "eth_call",
+        json!([{ "to": BRAINVAULT_V3, "data": hex0x(&call) }, "latest"]),
+    )
+    .await?;
     let d = from_hex(res.as_str().unwrap_or(""))?;
     if d.len() < 160 || word(&d, 0)?.iter().all(|b| *b == 0) {
         return Err(format!("{r} doesn't exist"));
@@ -142,11 +154,25 @@ pub async fn read_card(r: &str, route: Route) -> Result<CardInfo, String> {
         json!([{ "address": BRAINVAULT_V3, "fromBlock": block, "toBlock": block, "topics": [topic0, hex0x(&u256(id))] }]),
     )
     .await?;
-    let log = logs.as_array().and_then(|a| a.first()).ok_or_else(|| format!("no mint log for {r}"))?;
-    let topics: Vec<String> = log["topics"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default();
+    let log = logs
+        .as_array()
+        .and_then(|a| a.first())
+        .ok_or_else(|| format!("no mint log for {r}"))?;
+    let topics: Vec<String> = log["topics"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect())
+        .unwrap_or_default();
     let dec = decode_card_log(&topics, log["data"].as_str().unwrap_or(""))?;
-    let sha_ok = keccak(&dec.content) == dec.content_hash && dec.content_hash.as_slice() == stored_hash.as_slice() && dec.id == id;
-    Ok(CardInfo { r#ref: format!("v3:{id}"), creator: dec.creator, text: String::from_utf8_lossy(&dec.content).into_owned(), tags: dec.tags, sha_ok })
+    let sha_ok = keccak(&dec.content) == dec.content_hash
+        && dec.content_hash.as_slice() == stored_hash.as_slice()
+        && dec.id == id;
+    Ok(CardInfo {
+        r#ref: format!("v3:{id}"),
+        creator: dec.creator,
+        text: String::from_utf8_lossy(&dec.content).into_owned(),
+        tags: dec.tags,
+        sha_ok,
+    })
 }
 
 #[cfg(test)]
@@ -155,7 +181,7 @@ mod tests {
 
     fn pad(b: &[u8]) -> Vec<u8> {
         let mut v = b.to_vec();
-        while v.len() % 32 != 0 {
+        while !v.len().is_multiple_of(32) {
             v.push(0);
         }
         v
@@ -193,7 +219,14 @@ mod tests {
     #[test]
     fn decodes_a_card_minted_log() {
         let content = br#"{"schema":"wave.post.pin/1","event":{}}"#;
-        let data = encode(&["wavepost", "wavepost:pin", "wp:0123456789abcdef0123456789abcdef01234567"], content);
+        let data = encode(
+            &[
+                "wavepost",
+                "wavepost:pin",
+                "wp:0123456789abcdef0123456789abcdef01234567",
+            ],
+            content,
+        );
         let topics = vec![
             hex0x(&keccak(EVENT_SIG.as_bytes())),
             hex0x(&u256(412)),
@@ -202,7 +235,14 @@ mod tests {
         let d = decode_card_log(&topics, &hex0x(&data)).unwrap();
         assert_eq!(d.id, 412);
         assert_eq!(d.creator, "0xabcdef0123456789abcdef0123456789abcdef01");
-        assert_eq!(d.tags, vec!["wavepost", "wavepost:pin", "wp:0123456789abcdef0123456789abcdef01234567"]);
+        assert_eq!(
+            d.tags,
+            vec![
+                "wavepost",
+                "wavepost:pin",
+                "wp:0123456789abcdef0123456789abcdef01234567"
+            ]
+        );
         assert_eq!(d.content, content.to_vec());
         assert_eq!(keccak(&d.content), d.content_hash);
     }

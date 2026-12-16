@@ -15,7 +15,10 @@ pub fn config_dir() -> PathBuf {
 }
 
 fn read_json(name: &str) -> Value {
-    std::fs::read_to_string(config_dir().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+    std::fs::read_to_string(config_dir().join(name))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
 }
 
 struct Feed {
@@ -37,8 +40,15 @@ fn load_feed() -> Feed {
         match ev["kind"].as_u64() {
             Some(1) => posts.push(ev),
             Some(0) => {
-                if let Some(meta) = ev["content"].as_str().and_then(|c| serde_json::from_str::<Value>(c).ok()) {
-                    let n = meta["name"].as_str().or(meta["display_name"].as_str()).unwrap_or("").to_string();
+                if let Some(meta) = ev["content"]
+                    .as_str()
+                    .and_then(|c| serde_json::from_str::<Value>(c).ok())
+                {
+                    let n = meta["name"]
+                        .as_str()
+                        .or(meta["display_name"].as_str())
+                        .unwrap_or("")
+                        .to_string();
                     if !n.is_empty() {
                         names.insert(ev["pubkey"].as_str().unwrap_or("").to_string(), n);
                     }
@@ -48,14 +58,26 @@ fn load_feed() -> Feed {
                 let at = ev["created_at"].as_u64().unwrap_or(0);
                 if at >= follow_at {
                     follow_at = at;
-                    follows = ev["tags"].as_array().cloned().unwrap_or_default().iter().filter(|t| t[0] == "p").filter_map(|t| t[1].as_str().map(String::from)).collect();
+                    follows = ev["tags"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|t| t[0] == "p")
+                        .filter_map(|t| t[1].as_str().map(String::from))
+                        .collect();
                 }
             }
             _ => {}
         }
     }
     posts.sort_by_key(|p| std::cmp::Reverse(p["created_at"].as_u64().unwrap_or(0)));
-    Feed { posts, names, follows, me }
+    Feed {
+        posts,
+        names,
+        follows,
+        me,
+    }
 }
 
 fn reply_to(p: &Value) -> Option<String> {
@@ -67,7 +89,11 @@ fn reply_to(p: &Value) -> Option<String> {
 
 fn show(f: &Feed, p: &Value) -> Value {
     let pk = p["pubkey"].as_str().unwrap_or("");
-    let name = f.names.get(pk).cloned().unwrap_or_else(|| format!("{}…", &pk[..pk.len().min(8)]));
+    let name = f
+        .names
+        .get(pk)
+        .cloned()
+        .unwrap_or_else(|| format!("{}…", &pk[..pk.len().min(8)]));
     json!({ "id": p["id"], "author": name, "created_at": p["created_at"], "text": p["content"], "reply_to": reply_to(p) })
 }
 
@@ -132,7 +158,11 @@ pub fn call(name: &str, args: &Value) -> Value {
                 .posts
                 .iter()
                 .filter(|p| {
-                    let name = f.names.get(p["pubkey"].as_str().unwrap_or("")).map(|s| s.to_lowercase()).unwrap_or_default();
+                    let name = f
+                        .names
+                        .get(p["pubkey"].as_str().unwrap_or(""))
+                        .map(|s| s.to_lowercase())
+                        .unwrap_or_default();
                     p["content"].as_str().unwrap_or("").to_lowercase().contains(&q) || name.contains(&q)
                 })
                 .take(limit(args, 20))
@@ -144,7 +174,9 @@ pub fn call(name: &str, args: &Value) -> Value {
             let f = load_feed();
             let id = args["id"].as_str().unwrap_or("");
             let by_id: HashMap<&str, &Value> = f.posts.iter().map(|p| (p["id"].as_str().unwrap_or(""), p)).collect();
-            let Some(focus) = by_id.get(id) else { return err("that post isn't in the saved feed") };
+            let Some(focus) = by_id.get(id) else {
+                return err("that post isn't in the saved feed");
+            };
             let mut up = Vec::new();
             let mut cur = reply_to(focus);
             while let Some(pid) = cur {
@@ -157,7 +189,9 @@ pub fn call(name: &str, args: &Value) -> Value {
             }
             let mut replies: Vec<&Value> = f.posts.iter().filter(|p| reply_to(p).as_deref() == Some(id)).collect();
             replies.sort_by_key(|p| p["created_at"].as_u64().unwrap_or(0));
-            text(json!({ "above": up, "post": show(&f, focus), "replies": replies.iter().map(|p| show(&f, p)).collect::<Vec<_>>() }))
+            text(
+                json!({ "above": up, "post": show(&f, focus), "replies": replies.iter().map(|p| show(&f, p)).collect::<Vec<_>>() }),
+            )
         }
         "wave_post_draft" => {
             let t = args["text"].as_str().unwrap_or("").trim().to_string();
@@ -168,19 +202,32 @@ pub fn call(name: &str, args: &Value) -> Value {
                 return err("drafts are limited to 280 characters");
             }
             let path = config_dir().join("cache-agent-drafts.json");
-            let mut list: Vec<Value> = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            let mut list: Vec<Value> = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
             if list.len() >= 20 {
                 return err("there are already 20 drafts waiting for the user");
             }
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let reply = args["reply_to"].as_str().filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let reply = args["reply_to"]
+                .as_str()
+                .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
             list.push(json!({ "id": format!("d{now}{}", list.len()), "text": t, "reply_to": reply, "at": now }));
             let _ = std::fs::create_dir_all(config_dir());
             let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, serde_json::to_vec(&list).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+            if std::fs::write(&tmp, serde_json::to_vec(&list).unwrap_or_default())
+                .and_then(|_| std::fs::rename(&tmp, &path))
+                .is_err()
+            {
                 return err("couldn't save the draft");
             }
-            text(json!({ "saved": true, "note": "the user will see it under drafts in Wave | Post and decide whether to post it" }))
+            text(
+                json!({ "saved": true, "note": "the user will see it under drafts in Wave | Post and decide whether to post it" }),
+            )
         }
         "wave_post_status" => {
             let s = read_json("cache-status.json");
@@ -206,12 +253,17 @@ fn handle(msg: &Value) -> Option<Value> {
         "tools/list" => json!({ "tools": tools() }),
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or("");
-            let args = msg["params"].get("arguments").cloned().unwrap_or(Value::Object(Map::new()));
+            let args = msg["params"]
+                .get("arguments")
+                .cloned()
+                .unwrap_or(Value::Object(Map::new()));
             call(name, &args)
         }
         _ => {
             id.as_ref()?;
-            return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "method not found" } }));
+            return Some(
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "method not found" } }),
+            );
         }
     };
     id.map(|id| json!({ "jsonrpc": "2.0", "id": id, "result": result }))
@@ -227,7 +279,9 @@ pub fn run() {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => handle(&msg),
-            Err(_) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "parse error" } })),
+            Err(_) => {
+                Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "parse error" } }))
+            }
         };
         if let Some(r) = reply {
             let _ = writeln!(out, "{r}");

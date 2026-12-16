@@ -16,7 +16,10 @@ fn path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn read(p: &PathBuf) -> BTreeMap<String, Value> {
-    std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 /// Big blobs (the feed cache) live in their own file so small prefs stay quick to rewrite.
@@ -31,7 +34,9 @@ fn blob_path(app: &AppHandle, key: &str) -> Result<Option<PathBuf>, String> {
 pub fn get(app: &AppHandle, key: &str) -> Result<Option<Value>, String> {
     let _g = LOCK.lock().unwrap();
     if let Some(bp) = blob_path(app, key)? {
-        return Ok(std::fs::read_to_string(&bp).ok().and_then(|s| serde_json::from_str(&s).ok()));
+        return Ok(std::fs::read_to_string(&bp)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok()));
     }
     Ok(read(&path(app)?).get(key).cloned())
 }

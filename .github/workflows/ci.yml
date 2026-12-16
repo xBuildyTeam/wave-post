@@ -27,10 +27,17 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libsecret-1-dev libxdo-dev pkg-config build-essential
       - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
       - name: Test (UI tests, then cargo check + cargo test)
         run: npm test
+      - name: Rust format and lints
+        run: |
+          cargo fmt --check --manifest-path src-tauri/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - name: Bar widget tests
+        run: node omarchy/plugin/tests/model.test.mjs
       - name: Build the Linux app
         run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
       - uses: actions/upload-artifact@v4

@@ -24,7 +24,11 @@ pub enum Mode {
 
 impl Mode {
     pub fn parse(s: &str) -> Mode {
-        if s == "direct" { Mode::Direct } else { Mode::Private }
+        if s == "direct" {
+            Mode::Direct
+        } else {
+            Mode::Private
+        }
     }
     pub fn as_str(self) -> &'static str {
         match self {
@@ -79,7 +83,12 @@ fn port_open(port: u16) -> bool {
 
 /// Hosts used to prove the route works. Some relays refuse Tor exits (nos.lol does), so the
 /// route counts as ready as soon as any one of them answers through it.
-const CHECK_HOSTS: [&str; 4] = ["relay.snort.social", "nostr.bitcoiner.social", "relay.damus.io", "nos.lol"];
+const CHECK_HOSTS: [&str; 4] = [
+    "relay.snort.social",
+    "nostr.bitcoiner.social",
+    "relay.damus.io",
+    "nos.lol",
+];
 
 /// Asks the SOCKS proxy to open a connection to a public relay. Succeeds only once arti/Tor has
 /// actually bootstrapped. Uses domain names (remote DNS), so nothing is resolved locally.
@@ -108,7 +117,9 @@ fn socks_reaches(port: u16) -> bool {
 fn socks_reaches_host(port: u16, host: &[u8]) -> bool {
     use std::io::{Read, Write};
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return false;
+    };
     let _ = s.set_read_timeout(Some(Duration::from_secs(8)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
     let mut buf = [0u8; 10];
@@ -125,11 +136,20 @@ fn socks_reaches_host(port: u16, host: &[u8]) -> bool {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(19_150)
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(19_150)
 }
 
 fn arti_installed() -> bool {
-    Command::new("arti").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    Command::new("arti")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 fn spawn_arti(port: u16) -> Option<Child> {
@@ -147,7 +167,9 @@ pub fn detail_for(mode: Mode, ready: bool, source: Source) -> String {
         (Mode::Direct, _, _) => "direct connection: relays can see your IP".into(),
         (Mode::Private, true, Source::Arti) => "private route on (arti): relays see the route, not you".into(),
         (Mode::Private, true, _) => "private route on (tor): relays see the route, not you".into(),
-        (Mode::Private, false, Source::Arti) => "private route starting (arti). the first start can take a minute".into(),
+        (Mode::Private, false, Source::Arti) => {
+            "private route starting (arti). the first start can take a minute".into()
+        }
         (Mode::Private, false, Source::Tor) => "tor is running but no relay answered through it yet. retrying".into(),
         (Mode::Private, false, _) => "private route is off: install arti or start tor, or connect directly".into(),
     }
@@ -157,12 +179,25 @@ impl NetState {
     /// Reads the saved mode and, in private mode, finds or starts a route. Never blocks on arti:
     /// the window proxy points at arti's port right away and works as soon as arti is up.
     pub fn load(app: &AppHandle) -> NetState {
-        let mode = store::get(app, MODE_KEY).ok().flatten().and_then(|v| v.as_str().map(Mode::parse)).unwrap_or(Mode::Private);
-        let mut inner = Inner { mode, port: 0, source: Source::None, arti: None, checked: None };
+        let mode = store::get(app, MODE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_str().map(Mode::parse))
+            .unwrap_or(Mode::Private);
+        let mut inner = Inner {
+            mode,
+            port: 0,
+            source: Source::None,
+            arti: None,
+            checked: None,
+        };
         if mode == Mode::Private {
             Self::find_route(&mut inner);
         }
-        NetState { inner: Mutex::new(inner), window_seq: AtomicU32::new(0) }
+        NetState {
+            inner: Mutex::new(inner),
+            window_seq: AtomicU32::new(0),
+        }
     }
 
     fn find_route(inner: &mut Inner) {
@@ -173,7 +208,11 @@ impl NetState {
             let p = free_port();
             inner.arti = spawn_arti(p);
             inner.port = p;
-            inner.source = if inner.arti.is_some() { Source::Arti } else { Source::None };
+            inner.source = if inner.arti.is_some() {
+                Source::Arti
+            } else {
+                Source::None
+            };
         } else {
             // Nothing to route through: point at a closed port so nothing leaks.
             inner.port = free_port();
@@ -199,7 +238,11 @@ impl NetState {
                 }
             }
         };
-        NetworkStatus { mode: mode.as_str(), private_ready: ready, detail: detail_for(mode, ready, source) }
+        NetworkStatus {
+            mode: mode.as_str(),
+            private_ready: ready,
+            detail: detail_for(mode, ready, source),
+        }
     }
 
     pub fn route(&self) -> Route {
@@ -246,7 +289,11 @@ impl NetState {
                 inner.source = Source::Tor;
                 return Ok(moved);
             }
-            let alive = inner.arti.as_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(false);
+            let alive = inner
+                .arti
+                .as_mut()
+                .map(|c| matches!(c.try_wait(), Ok(None)))
+                .unwrap_or(false);
             (inner.port, !alive)
         };
         if need_spawn {
@@ -260,7 +307,11 @@ impl NetState {
         }
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(60) {
-            if port_open(port) && tokio::task::spawn_blocking(move || socks_reaches(port)).await.unwrap_or(false) {
+            if port_open(port)
+                && tokio::task::spawn_blocking(move || socks_reaches(port))
+                    .await
+                    .unwrap_or(false)
+            {
                 self.inner.lock().unwrap().checked = Some((Instant::now(), port, true));
                 break;
             }
@@ -304,11 +355,15 @@ mod tests {
 
     fn has_ip_or_port(s: &str) -> bool {
         let digits_dot = regex_lite_ipv4(s);
-        digits_dot || s.contains("127.0.0.1") || s.contains("::1") || s.contains(':') && s.chars().any(|c| c.is_ascii_digit())
+        digits_dot
+            || s.contains("127.0.0.1")
+            || s.contains("::1")
+            || s.contains(':') && s.chars().any(|c| c.is_ascii_digit())
     }
 
     fn regex_lite_ipv4(s: &str) -> bool {
-        s.split(|c: char| !(c.is_ascii_digit() || c == '.')).any(|t| t.split('.').count() == 4 && t.split('.').all(|p| !p.is_empty()))
+        s.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .any(|t| t.split('.').count() == 4 && t.split('.').all(|p| !p.is_empty()))
     }
 
     #[test]
