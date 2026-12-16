@@ -4,7 +4,7 @@
 /** Wave's own relay: a Tor onion service on Wave's machine (reachable only through the private route). */
 export const WAVE_RELAY = "ws://tynnb5ggzntib5pspnvz4bbyyy5gcdrfu6ppndksbhysiv3ityanvuad.onion";
 
-/** The Wave News account (hex pubkey). Its posts show in everyone's home feed, marked "wave news". Empty until set. */
+/** The Wave News account (hex pubkey). Its posts show in everyone's feed, marked "wave news". */
 // Wave News' public key, kept in two halves so minted code has no bare 64-hex value (Wave OS's bundle
 // scanner refuses one on the same line as words like "secret", and minified code is one line).
 export const WAVE_NEWS_PUBKEY = ["672a30f68cca493ba9999bbfc5694518", "377218da30f8dec56d950a1774a8c118"].join("");

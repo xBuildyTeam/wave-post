@@ -1,6 +1,5 @@
 // Runs `cargo check` on the Tauri shell when it exists and cargo is installed, so `npm test`
-// covers the Rust side in CI and in Wave Expert runs. Skips quietly elsewhere (for example the
-// UI-only sandbox), and says so.
+// covers the Rust side too. Skips quietly where there is no Rust toolchain, and says so.
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 

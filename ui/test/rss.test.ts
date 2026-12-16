@@ -62,7 +62,7 @@ describe("feed parsing", () => {
 describe("atom export", () => {
   it("writes your own posts as a valid atom feed", () => {
     const posts = [sign(new Uint8Array(32).fill(1), { content: "first post & more", created_at: 1_700_000_000 })];
-    const atom = exportPostsAtom(posts, { title: "eddie", npub: "npub1xyz" });
+    const atom = exportPostsAtom(posts, { title: "alice", npub: "npub1xyz" });
     expect(atom).toContain('<feed xmlns="http://www.w3.org/2005/Atom">');
     expect(atom).toContain("first post &amp; more");
     expect(atom).toContain(noteEncode(posts[0].id));

@@ -32,8 +32,8 @@ describe("event verification (SPEC 3)", () => {
 describe("feeds and lists", () => {
   it("parses profiles, follows and pin announcements", () => {
     const { secret, pubkey } = keys();
-    const profile = sign(secret, { kind: 0, content: JSON.stringify({ name: "eddie", about: "hi" }) });
-    expect(parseProfile(profile)?.name).toBe("eddie");
+    const profile = sign(secret, { kind: 0, content: JSON.stringify({ name: "alice", about: "hi" }) });
+    expect(parseProfile(profile)?.name).toBe("alice");
 
     const follow = sign(secret, { kind: 3, tags: [["p", "a".repeat(64)]] });
     expect(followListOf(follow)).toEqual(["a".repeat(64)]);

@@ -55,7 +55,7 @@ export function renderModal(state: State): string {
       return shell(
         adding ? "add an account" : "sign in",
         `<p>${adding ? "add another account to this computer, like a news or project account. you can switch between accounts in settings." : "on nostr your key is your account. there's no password and no server account. sign in with a key you already have, or create one here: it's made on this computer and never leaves it."}</p>
-         <div class="field"><span>name</span><input type="text" id="key-name" maxlength="40" placeholder="eddie" /></div>
+         <div class="field"><span>name</span><input type="text" id="key-name" maxlength="40" placeholder="your name" /></div>
          <div class="field"><span>short bio (optional)</span><textarea id="key-bio" maxlength="200" placeholder="public notes, no servers"></textarea></div>
          <div class="err" id="modal-err"></div>`,
         `${cancel}<button class="btn ghost" data-action="modal" data-modal="import">sign in with my key</button><button class="btn" data-action="create-key">create key</button>`,

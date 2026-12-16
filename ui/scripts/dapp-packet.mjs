@@ -66,7 +66,7 @@ const type = (f) => (f.endsWith(".html") ? "text/html" : f.endsWith(".js") ? "te
 // Cards are public. These patterns must never match a file we mint: a 64-hex key on a line that talks about
 // secrets, a seed phrase alone on a line, a JWT, or a cloud/API key.
 const SECRET_WORDS = /(priv(?:ate)?[_\s-]?key|privkey|secret|mnemonic|seed phrase)/i;
-// The exact pattern Wave OS uses (base44/shared/dappSign/bundleScan.ts): "0x" counts and there is no word boundary.
+// The same pattern Wave OS's bundle signer uses: "0x" counts and there is no word boundary.
 const HEX64 = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 const SCAN = [
   ["a 64-hex value on a line about a secret", (line) => SECRET_WORDS.test(line) && HEX64.test(line)],
