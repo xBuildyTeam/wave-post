@@ -1,7 +1,7 @@
 {
   "name": "wave-post-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Wave Post UI: a public text feed on Nostr. Shared by Wave desktop and the standalone app.",
   "license": "MIT",

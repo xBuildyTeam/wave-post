@@ -1,7 +1,7 @@
 {
   "name": "wave-post",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Wave Post: a public text feed on Nostr that keeps working when the big clouds go down.",
   "license": "MIT",
   "scripts": {

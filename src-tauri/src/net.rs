@@ -338,7 +338,7 @@ pub fn open_main_window(app: &AppHandle, net: &NetState) -> tauri::Result<()> {
     let mut builder = WebviewWindowBuilder::new(app, net.next_label(), WebviewUrl::App("index.html".into()))
         .title("Wave | Post")
         .inner_size(1180.0, 780.0)
-        .min_inner_size(720.0, 480.0);
+        .min_inner_size(360.0, 480.0);
     if let Some(proxy) = net.proxy_url() {
         builder = builder.proxy_url(proxy);
     }
