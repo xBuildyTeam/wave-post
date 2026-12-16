@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Wave Post UI: a public text feed on Nostr. Shared by Wave desktop and the standalone app.",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

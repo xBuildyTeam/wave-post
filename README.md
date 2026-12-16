@@ -94,4 +94,4 @@ than in a public issue.
 
 ## License
 
-@LICENSE_LINE@
+[MIT](LICENSE)
