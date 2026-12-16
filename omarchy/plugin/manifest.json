@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "xbuildy.wave-post",
+  "name": "wave-post",
+  "version": "1.0.0",
+  "author": "xbuildy",
+  "description": "Wave | Post unread chats, mentions, drafts and the latest posts in the bar. Read-only.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "wave-post",
+    "description": "Wave | Post unread counts and latest posts",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

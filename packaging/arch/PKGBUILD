@@ -1,0 +1,40 @@
+# Maintainer: xBuildy <wave44@oswave.io>
+
+pkgname=wave-post
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A public text feed on Nostr, with a private route over Tor and private chats"
+arch=(x86_64)
+url="https://github.com/xBuildyTeam/wave-post"
+license=(@LICENSE@)
+depends=(webkit2gtk-4.1 libsecret gnome-keyring arti)
+makedepends=(git npm rust)
+options=(!lto !debug)
+source=("$pkgname::git+$url.git#tag=v$pkgver"
+  wave-post.desktop)
+sha256sums=(SKIP
+  3da50d92fd144e02ac7e6a0e94e5a33435b26b52db41e35d1de4a870bcbca8ee)
+
+prepare() {
+  cd "$pkgname"
+  npm ci --no-audit --no-fund
+}
+
+build() {
+  cd "$pkgname"
+  npm run build
+  cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+}
+
+check() {
+  cd "$pkgname"
+  npm --prefix ui test
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 src-tauri/target/release/wave-post "$pkgdir/usr/bin/wave-post"
+  install -Dm644 "$srcdir/wave-post.desktop" "$pkgdir/usr/share/applications/wave-post.desktop"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/pixmaps/wave-post.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

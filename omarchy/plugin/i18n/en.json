@@ -1,0 +1,16 @@
+{
+  "title": "wave | post",
+  "notRunning": "Wave | Post is not running",
+  "stale": "No update for %1",
+  "routeOff": "private route is off",
+  "noPosts": "No recent posts",
+  "count.chats": { "one": "%1 chat", "other": "%1 chats" },
+  "count.mentions": { "one": "%1 mention", "other": "%1 mentions" },
+  "count.following": { "one": "%1 new from following", "other": "%1 new from following" },
+  "count.drafts": { "one": "%1 draft", "other": "%1 drafts" },
+  "age.now": "now",
+  "age.minutes": "%1m",
+  "age.hours": "%1h",
+  "age.days": "%1d",
+  "hidden": "[hidden]"
+}

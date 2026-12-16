@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Wave | Post
+Comment=A public text feed that keeps working when the big clouds go down
+Exec=wave-post
+Icon=wave-post
+Terminal=false
+Type=Application
+Categories=Network;
+StartupWMClass=wave-post
